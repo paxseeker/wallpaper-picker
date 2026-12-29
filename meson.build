@@ -39,8 +39,10 @@ test('unit', test_exe, timeout: 120)
 
 app_sources = files(
   'src/main.vala',
+  'src/backend/Outputs.vala',
   'src/ui/BackendEditorDialog.vala',
   'src/ui/SettingsDialog.vala',
+  'src/ui/WallpaperTile.vala',
   'src/ui/AppWindow.vala',
 )
 executable('wallpaper-picker', app_sources + core_sources,
