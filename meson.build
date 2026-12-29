@@ -16,6 +16,8 @@ core_sources = files(
   'src/library/WallpaperItem.vala',
   'src/library/LibraryScanner.vala',
   'src/library/ThumbnailCache.vala',
+  'src/backend/ProcessState.vala',
+  'src/backend/BackendRunner.vala',
 )
 cc = meson.get_compiler('c')
 math_dep = cc.find_library('m', required: false)
@@ -28,6 +30,7 @@ test_sources = files(
   'tests/test-command-template.vala',
   'tests/test-library-scanner.vala',
   'tests/test-thumbnail-cache.vala',
+  'tests/test-backend-runner.vala',
 )
 test_exe = executable('test-wallpaper-picker', test_sources + core_sources, dependencies: core_deps)
 test('unit', test_exe, timeout: 120)
