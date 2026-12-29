@@ -6,10 +6,10 @@
 
 - 静态壁纸、视频壁纸两个标签页；递归扫描目录，忽略隐藏文件、目录和未知扩展名，按 realpath 去重。
 - 缩略图统一 256×144 裁剪缓存；视频通过 `ffmpeg` 抽帧（优先第 1 秒，失败回退第 0 秒），缩略图右下角显示 `▶` 角标。
-- 设置中可添加/删除静态、视频壁纸目录，可添加、编辑、删除多个后端，并通过“类型绑定”分别为静态壁纸、视频壁纸选择后端（允许未绑定，同一后端可同时绑定两类）。
+- 设置中可添加/删除静态、视频壁纸目录，可添加、编辑、删除多个后端，并通过“类型绑定”分别为静态壁纸、视频壁纸选择后端（允许未绑定，同一后端可同时绑定两类）。首次启动不预置任何后端，需自行添加并绑定。
 - 主界面顶栏按当前标签页显示对应类型绑定的后端；点击缩略图时按壁纸类型使用对应后端，未绑定时用 toast 提示具体类型。
 - 显示器下拉框可选“全部显示器”或单个输出（通过 GDK 枚举 niri 输出）。
-- 后端支持“执行一次”（oneshot）和“常驻进程”（persistent），命令模板支持必需占位符 `{path}` 和可选占位符 `{output}`。
+- 每个后端可选择运行方式：“执行一次”（oneshot，命令设置完壁纸后退出）或“常驻进程”（persistent，命令保持运行以维持壁纸显示）；命令模板支持必需占位符 `{path}` 和可选占位符 `{output}`。
 - 应用壁纸后主窗口保持打开；当前已应用的缩略图带高亮，成功/失败通过 toast 提示。
 - 常驻进程由 `state.json` 跟踪；每次应用前先按 `/proc/<pid>/cmdline` 校验并结束旧常驻进程（SIGTERM，等待最多 2 秒后 SIGKILL），退出应用时不结束常驻进程。
 
@@ -21,14 +21,32 @@
 
 Nix 开发环境 / 打包已包含上述依赖。
 
-## 开发与构建
+## 构建与运行
 
-进入开发 shell（当前优先使用 `shell.nix`，避免 `nix develop` 的网络问题）：
+### 使用 Nix 构建
 
 ```bash
-cd ~/Project/Vala/wallpaper-picker
-nix-shell
+nix build .#
+./result/bin/wallpaper-picker
+```
+
+构建产物为 `result/bin/wallpaper-picker`，启动脚本会把 `ffmpeg` 加入 `PATH`，可直接运行。
+
+### 开发
+
+```bash
+nix develop
 meson setup build      # 首次或 build/ 不存在时执行
+ninja -C build
+meson test -C build --print-errorlogs
+./build/wallpaper-picker
+```
+
+也可以使用 `nix-shell`（`shell.nix`）进入等价的开发环境：
+
+```bash
+nix-shell
+meson setup build
 ninja -C build
 meson test -C build --print-errorlogs
 ./build/wallpaper-picker
@@ -36,17 +54,18 @@ meson test -C build --print-errorlogs
 
 说明：
 
-- `shell.nix` 会把 `GSETTINGS_SCHEMAS_PATH` 加入 `XDG_DATA_DIRS`，确保 GTK 文件选择对话框需要的 GSettings schema 可用；否则点击“添加壁纸目录”时 `Gtk.FileDialog` 会因缺少 schema 而中止。
-- 如果外层环境注入了不兼容的 `LD_LIBRARY_PATH` 导致 `ffmpeg` 报 GLIBC 版本错误，进入 shell 后可先执行 `unset LD_LIBRARY_PATH`。
-- 网络可用时也可使用仓库内 `flake.nix`：`nix develop` 提供等价的开发 shell；`nix build .#` 生成 `result/bin/wallpaper-picker`（包装脚本会把 `ffmpeg` 加入 `PATH`）。
+- 仓库的 `flake.nix` devShell 和 `shell.nix` 都会把 GTK 所需的 GSettings schema 加入 `XDG_DATA_DIRS`，确保 `Gtk.FileDialog` 文件选择器正常工作。
+- 如果外层环境注入了不兼容的 `LD_LIBRARY_PATH` 导致 `ffmpeg` 报 GLIBC 版本错误，可先执行 `unset LD_LIBRARY_PATH`。
 
 ## 使用
+
+> 首次启动不预置任何后端：后端列表为空，静态和视频均未绑定。请先在设置中添加后端，再到“类型绑定”里为需要的类型选择后端。
 
 1. 启动后主界面有两个标签页：**静态壁纸**和**视频壁纸**。未配置目录或目录为空时会显示空态与“打开设置”按钮。
 2. 点击右上角设置按钮打开设置页：
    - **静态壁纸目录 / 视频壁纸目录**：点击“添加静态壁纸目录”或“添加视频壁纸目录”，在文件选择器中选择目录；点击目录右侧删除按钮可移除。修改会立即保存并触发重新扫描。
    - **类型绑定**：在“静态壁纸后端”和“视频壁纸后端”下拉框中分别选择后端，或选择“未绑定”；选择立即保存。添加后端不会自动绑定；编辑后端名称后绑定关系仍保持；删除被绑定的后端后，对应类型自动变为“未绑定”。
-   - **后端**：点击“添加后端”填写名称、命令模板、类型（执行一次/常驻进程）；每行右侧可编辑或删除。
+   - **后端**：点击“添加后端”填写名称、命令模板、运行方式（执行一次/常驻进程）；每行右侧可编辑或删除。
 3. 在主界面右上角的显示器下拉框选择“全部显示器”或某个输出；选择会立即写入配置。
 4. 顶栏的后端标签随当前标签页显示“静态后端：…”或“视频后端：…”（未绑定时显示“未绑定”）。点击任意缩略图应用壁纸时使用该壁纸类型绑定的后端：应用期间顶栏显示进度指示，成功后对应卡片标记为当前壁纸并显示 toast；失败时显示错误 toast（包含 stderr 首行等信息），应用不会退出；该类型未绑定时提示“请先在设置中为静态/视频壁纸选择后端”，不执行命令。
 5. 关闭主窗口不会结束常驻壁纸进程；下次打开后再应用壁纸时，会根据 `state.json` 接管并替换旧进程。
@@ -83,6 +102,21 @@ meson test -C build --print-errorlogs
 
 `mode` 取值为 `oneshot` 或 `persistent`；`selected_output` 为 `all` 或具体输出名（如 `eDP-1`）。`backend_bindings` 把壁纸类型（`static` / `video`）映射到后端 `id`：缺少某个 key 或值为 `null`/空字符串表示该类型未绑定（未绑定项不会写出），可以为两类指定同一个后端；指向不存在后端的 ID 读取时按未绑定处理，`backend_bindings` 不是对象或值类型非法时按配置损坏处理。旧配置中的 `active_backend` 会自动迁移：有效后端 ID 同时绑定静态和视频，`null`/空/不存在的后端使两类都未绑定；同时存在两种字段时以 `backend_bindings` 为准，保存后不再写 `active_backend`。首次启动不预置任何后端：后端列表为空、两组目录为空、静态和视频均未绑定；配置文件损坏时也回退到该默认配置。
 
+## 后端运行方式
+
+添加或编辑后端时的“类型”指后端的**运行方式**（不是壁纸的静态/视频类型）：
+
+| 类型 | JSON `mode` | 行为 | 示例 |
+| --- | --- | --- | --- |
+| 执行一次 | `oneshot` | 命令设置完壁纸后退出；程序等待它结束并检查退出码 | `wallpaper set {path} {output}`、`swww img {path}` |
+| 常驻进程 | `persistent` | 命令需要一直运行，壁纸才能持续显示；启动成功即视为应用成功 | `swaybg -o {output} -i {path}`、`mpvpaper {output} {path}` |
+
+选择方法：**命令运行后会自己退出，选“执行一次”；命令需要留在后台持续运行，选“常驻进程”。**
+
+- 执行一次后端重定向/转发给已有守护进程后立即退出，也应选“执行一次”。
+- 应用时程序会等待“执行一次”后端退出；如果误把常驻程序选成“执行一次”，界面会一直等待该命令结束。
+- 常驻进程意外退出时，程序会移除状态并显示 toast；如果误把一次性命令选成“常驻进程”，命令退出后会被当成异常提示。
+
 ## 后端命令模板
 
 - 模板先用 `GLib.Shell.parse_argv` 解析为 argv，再对每个参数中的占位符做字面替换，绝不经过 shell 执行。
@@ -100,7 +134,7 @@ meson test -C build --print-errorlogs
 | 单个输出 | 否 | 不执行，toast 提示模板缺少 `{output}` |
 | 无可用输出 | 任意 | 不执行，toast 提示 |
 
-首次启动不预置任何后端：后端列表为空，静态和视频均未绑定。请在设置中点击“添加后端”手动填写名称、命令模板和类型，再到“类型绑定”里为静态/视频选择对应后端（例如静态可用 `swaybg -o {output} -i {path}`，视频可用 `mpvpaper -o {output} {path}` 等，具体以本机安装的后端为准）。
+首次启动不预置任何后端：请在设置中点击“添加后端”手动填写名称、命令模板和运行方式，再到“类型绑定”里为静态/视频选择对应后端（例如静态可用 `swaybg -o {output} -i {path}`，视频可用 `mpvpaper {output} {path}` 等，具体以本机安装的后端为准）。
 
 后端绑定规则：
 
