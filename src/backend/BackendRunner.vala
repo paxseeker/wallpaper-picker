@@ -6,8 +6,8 @@ public class Invocation : Object {
 }
 
 public class BackendRunner : Object {
-    public signal void applied (string backend_name);
-    public signal void failed (string message);
+    public signal void applied (string path, string backend_name);
+    public signal void failed (string path, string message);
 
     private class Request : Object {
         public string path = "";
@@ -160,7 +160,7 @@ public class BackendRunner : Object {
             request.backend.command, request.path, request.selected_output,
             request.outputs, out error);
         if (invocations == null) {
-            failed (error ?? "无法生成后端命令");
+            failed (request.path, error ?? "无法生成后端命令");
             finish_request ();
             return;
         }
@@ -232,7 +232,7 @@ public class BackendRunner : Object {
                 }
             }
             if (all_ok) {
-                applied (request.backend.name);
+                applied (request.path, request.backend.name);
             }
             finish_request ();
         } else {
@@ -242,7 +242,7 @@ public class BackendRunner : Object {
 
     private void run_oneshot (Request request, Gee.ArrayList<Invocation> invocations, int index) {
         if (index >= invocations.size) {
-            applied (request.backend.name);
+            applied (request.path, request.backend.name);
             finish_request ();
             return;
         }
@@ -254,7 +254,7 @@ public class BackendRunner : Object {
         try {
             proc = launcher.spawnv (invocation.argv);
         } catch (Error e) {
-            failed ("无法启动后端 %s：%s".printf (request.backend.name, e.message));
+            failed (request.path, "无法启动后端 %s：%s".printf (request.backend.name, e.message));
             finish_request ();
             return;
         }
@@ -268,7 +268,7 @@ public class BackendRunner : Object {
             }
 
             if (!proc.get_successful ()) {
-                failed (format_failure (
+                failed (request.path, format_failure (
                     request.backend.name, invocation.output, proc, stderr_buf));
                 finish_request ();
                 return;
@@ -284,13 +284,13 @@ public class BackendRunner : Object {
         try {
             proc = launcher.spawnv (invocation.argv);
         } catch (Error e) {
-            failed ("无法启动后端 %s：%s".printf (request.backend.name, e.message));
+            failed (request.path, "无法启动后端 %s：%s".printf (request.backend.name, e.message));
             return false;
         }
 
         string? identifier = proc.get_identifier ();
         if (identifier == null) {
-            failed ("无法启动后端 %s：无法获取进程 ID".printf (request.backend.name));
+            failed (request.path, "无法启动后端 %s：无法获取进程 ID".printf (request.backend.name));
             return false;
         }
         int pid = int.parse (identifier);
@@ -326,7 +326,7 @@ public class BackendRunner : Object {
             if (line != "") {
                 message += "：" + line;
             }
-            failed (message);
+            failed (request.path, message);
         });
         return true;
     }

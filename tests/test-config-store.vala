@@ -128,6 +128,8 @@ public static void add_config_store_tests () {
         assert (valid.get_backend_for_kind (KIND_VIDEO).id == "a");
         var nul = ConfigStore.parse (base_json + ",\"active_backend\":null}");
         assert (nul != null && nul.get_backend_for_kind (KIND_STATIC) == null && nul.get_backend_for_kind (KIND_VIDEO) == null);
+        var empty = ConfigStore.parse (base_json + ",\"active_backend\":\"\"}");
+        assert (empty != null && empty.get_backend_for_kind (KIND_STATIC) == null && empty.get_backend_for_kind (KIND_VIDEO) == null);
         var dangling = ConfigStore.parse (base_json + ",\"active_backend\":\"missing\"}");
         assert (dangling != null && dangling.get_backend_for_kind (KIND_STATIC) == null && dangling.get_backend_for_kind (KIND_VIDEO) == null);
     });
@@ -142,6 +144,19 @@ public static void add_config_store_tests () {
         assert (ok.get_backend_for_kind (KIND_STATIC) == null);
         assert (ok.get_backend_for_kind (KIND_VIDEO).id == "a");
         assert (!ok.backend_bindings.has_key ("unknown"));
+    });
+
+    Test.add_func ("/config/bindings-invalid-load", () => {
+        string root = make_temp_dir ();
+        string path = Path.build_filename (root, "config.json");
+        write_file (path, "{\"static_directories\":[],\"video_directories\":[],\"backends\":[{\"id\":\"a\",\"name\":\"A\",\"command\":\"cmd {path}\",\"mode\":\"oneshot\"}],\"backend_bindings\":{\"static\":1}}");
+        var store = new ConfigStore (path);
+        var loaded = store.load ();
+        assert (store.last_load_failed);
+        assert (loaded.backends.is_empty && loaded.backend_bindings.is_empty);
+        assert (loaded.get_backend_for_kind (KIND_STATIC) == null);
+        assert (loaded.get_backend_for_kind (KIND_VIDEO) == null);
+        remove_tree (root);
     });
 
     Test.add_func ("/config/bindings-preference", () => {

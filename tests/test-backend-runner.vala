@@ -5,6 +5,7 @@ namespace WallpaperPickerTests {
 private class RunnerProbe : Object {
     public BackendRunner runner;
     public MainLoop loop;
+    public string? last_path = null;
     public string? last_applied = null;
     public string? last_failed = null;
     public int applied_count = 0;
@@ -14,13 +15,15 @@ private class RunnerProbe : Object {
     public RunnerProbe (BackendRunner runner) {
         this.runner = runner;
         this.loop = new MainLoop ();
-        runner.applied.connect ((name) => {
+        runner.applied.connect ((path, name) => {
             applied_count++;
+            last_path = path;
             last_applied = name;
             loop.quit ();
         });
-        runner.failed.connect ((msg) => {
+        runner.failed.connect ((path, msg) => {
             failed_count++;
+            last_path = path;
             last_failed = msg;
             loop.quit ();
         });
@@ -29,6 +32,7 @@ private class RunnerProbe : Object {
     public void apply_and_wait (string path, Backend backend, string selected_output,
                                 Gee.List<string> outputs) {
         timed_out = false;
+        last_path = null;
         last_applied = null;
         last_failed = null;
         int before = applied_count + failed_count;
@@ -137,6 +141,7 @@ public static void add_backend_runner_tests () {
         ok.mode = BackendMode.ONESHOT;
         probe.apply_and_wait ("/w/a.png", ok, "all", outs);
         assert (probe.last_applied == "ok" && probe.last_failed == null);
+        assert (probe.last_path == "/w/a.png");
 
         var bad = new Backend ();
         bad.id = "bad";
@@ -144,6 +149,7 @@ public static void add_backend_runner_tests () {
         bad.command = "/bin/sh -c \"echo boom >&2; exit 7\" {path}";
         bad.mode = BackendMode.ONESHOT;
         probe.apply_and_wait ("/w/a.png", bad, "all", outs);
+        assert (probe.last_path == "/w/a.png");
         assert (probe.last_failed != null && probe.last_failed.contains ("boom"));
         assert (probe.last_failed.contains ("7"));
         assert (probe.last_applied == null);
@@ -186,6 +192,7 @@ public static void add_backend_runner_tests () {
 
         probe.apply_and_wait ("/w/first.png", persistent, "all", outs);
         assert (probe.last_applied == "sleepy" && probe.last_failed == null);
+        assert (probe.last_path == "/w/first.png");
         assert (probe.failed_count == 0);
 
         var saved = store.load ();
@@ -204,6 +211,7 @@ public static void add_backend_runner_tests () {
 
         probe.apply_and_wait ("/w/second.png", oneshot, "all", outs);
         assert (probe.last_applied == "quick");
+        assert (probe.last_path == "/w/second.png");
         assert (probe.failed_count == 0);
         assert (BackendRunner.read_cmdline (old_pid) == null);
         assert (store.load ().is_empty);
@@ -221,16 +229,18 @@ public static void add_backend_runner_tests () {
 
         var loop = new MainLoop ();
         var applied_names = new Gee.ArrayList<string> ();
+        var applied_paths = new Gee.ArrayList<string> ();
         var failed_msgs = new Gee.ArrayList<string> ();
         var seen_pids = new Gee.HashSet<int> ();
 
-        runner.applied.connect ((name) => {
+        runner.applied.connect ((path, name) => {
             applied_names.add (name);
+            applied_paths.add (path);
             foreach (var tp in store.load ()) {
                 seen_pids.add (tp.pid);
             }
         });
-        runner.failed.connect ((msg) => {
+        runner.failed.connect ((path, msg) => {
             failed_msgs.add (msg);
         });
 
@@ -286,6 +296,10 @@ public static void add_backend_runner_tests () {
         assert (applied_names.get (0) == "A");
         assert (applied_names.get (1) == "B");
         assert (applied_names.get (2) == "D");
+        assert (applied_paths.size == applied_names.size);
+        assert (applied_paths.get (0) == "/rapid/p1.png");
+        assert (applied_paths.get (1) == "/rapid/p2.png");
+        assert (applied_paths.get (2) == "/rapid/p4.png");
 
         var final_state = store.load ();
         assert (final_state.size == 1);

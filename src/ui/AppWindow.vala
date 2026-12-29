@@ -27,7 +27,6 @@ public class AppWindow : Adw.ApplicationWindow {
     private Gtk.Spinner spinner;
     private Gtk.Label backend_label;
     private string current_path = "";
-    private string pending_path = "";
     private int scan_generation = 0;
     private bool updating_outputs = false;
     private ThreadPool<ThumbJob>? thumb_pool = null;
@@ -209,15 +208,11 @@ public class AppWindow : Adw.ApplicationWindow {
     }
 
     private void connect_runner () {
-        runner.applied.connect ((name) => {
-            if (pending_path != "") {
-                set_current_tile (pending_path);
-            }
-            pending_path = "";
+        runner.applied.connect ((path, name) => {
+            set_current_tile (path);
             show_toast ("已应用：" + name);
         });
-        runner.failed.connect ((message) => {
-            pending_path = "";
+        runner.failed.connect ((path, message) => {
             show_toast (message);
         });
     }
@@ -424,7 +419,6 @@ public class AppWindow : Adw.ApplicationWindow {
             show_toast ("请先在设置中为" + type_name + "选择后端");
             return;
         }
-        pending_path = item.path;
         runner.apply (item.path, backend, config.selected_output, outputs);
     }
 
