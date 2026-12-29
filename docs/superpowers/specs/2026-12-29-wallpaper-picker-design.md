@@ -10,7 +10,7 @@
 
 一个在 NixOS + niri（Wayland）上使用的图形化壁纸选择器。它自己不渲染壁纸，只负责：
 
-- 维护一个或多个本地壁纸目录，递归扫描图片和视频，以缩略图墙展示
+- 壁纸目录分为“静态壁纸目录”和“视频壁纸目录”两类，由用户在对应分类下自行添加；递归扫描后在主界面的两个标签页（静态壁纸 / 视频壁纸）中以缩略图墙展示
 - 选择目标显示器，点击缩略图后立即应用，窗口保持打开以便连续切换
 - 把壁纸路径通过命令模板交给用户自定义的后端程序执行（如 `swaybg`、`wallpaper`、`zpaper`）
 - 支持多个后端，每个后端有名称、命令模板、类型（执行一次 / 常驻进程）
@@ -35,11 +35,11 @@ wallpaper-picker/
 ├── src/
 │   ├── main.vala
 │   ├── config/
-│   │   ├── Config.vala          # 配置模型：目录、后端、当前后端、选中显示器
+│   │   ├── Config.vala          # 配置模型：静态/视频目录、后端、当前后端、选中显示器
 │   │   └── ConfigStore.vala     # JSON 读写、默认值、原子保存
 │   ├── library/
-│   │   ├── WallpaperItem.vala   # 壁纸条目（路径、类型、显示名）
-│   │   ├── LibraryScanner.vala  # 递归扫描与扩展名过滤
+│   │   ├── WallpaperItem.vala   # 壁纸条目（路径、静态/视频分类、显示名）
+│   │   ├── LibraryScanner.vala  # 按分类递归扫描与扩展名过滤
 │   │   └── ThumbnailCache.vala  # 缓存键、图片/视频缩略图生成
 │   ├── backend/
 │   │   ├── CommandTemplate.vala # 命令模板解析、校验、占位符替换
@@ -63,7 +63,8 @@ wallpaper-picker/
 
 ```json
 {
-  "directories": ["/home/paxseeker/Pictures/wallpapers"],
+  "static_directories": ["/home/paxseeker/Pictures/wallpapers/static"],
+  "video_directories": ["/home/paxseeker/Pictures/wallpapers/video"],
   "selected_output": "all",
   "active_backend": "wallpaper-daemon",
   "backends": [
@@ -79,13 +80,14 @@ wallpaper-picker/
 
 规则：
 
+- `static_directories`：静态壁纸目录列表（只扫描图片）；`video_directories`：视频壁纸目录列表（只扫描视频）；两个列表各自独立，允许同一路径同时出现在两边（两边按各自规则扫描）
 - `backends[].mode` 取值：`oneshot`（执行一次）或 `persistent`（常驻进程）
 - `selected_output`：`"all"` 或输出连接器名（如 `"DP-1"`）；启动或刷新时若该输出不存在则回退为 `"all"` 并保存
 - 首次启动（无配置文件）预置 3 个后端：
   - `swaybg` → `swaybg -o {output} -i {path}`（常驻）
   - `wallpaper daemon` → `wallpaper set {path} {output}`（执行一次）
   - `zpaper` → `zpaper -o {output} -i {path}`（常驻）
-  - `active_backend` 默认指向 `wallpaper daemon`，`directories` 为空，`selected_output` 为 `"all"`
+  - `active_backend` 默认指向 `wallpaper daemon`，`static_directories` 与 `video_directories` 均为空，`selected_output` 为 `"all"`
 - 后端 `id` 创建时生成唯一字符串（如 `GLib.Uuid.string_random()`），编辑不改变 `id`
 - 删除当前后端时，`active_backend` 指向剩余列表的第一个；删空则为 `null`
 - 保存：写入同目录临时文件后 rename 原子替换，自动创建父目录；配置改动即时保存
@@ -189,14 +191,15 @@ wallpaper-picker/
 
 ### 6.1 扫描
 
-- 支持的扩展名（大小写不敏感）：
-  - 图片：`jpg`、`jpeg`、`png`、`webp`、`bmp`、`gif`
-  - 视频：`mp4`、`webm`、`mkv`、`mov`、`m4v`
-- 对 `config.directories` 中每个目录递归扫描；跳过以 `.` 开头的文件和目录
-- 目录不存在或不可读：跳过，记录到该目录的错误信息（设置里对应行显示副标题警告）
-- 以规范化路径（realpath）去重；排序规则：文件名（大小写不敏感）升序，同名按完整路径升序
+- 扫描分为两个独立集合：静态壁纸（`static_directories`）和视频壁纸（`video_directories`）
+- 扩展名（大小写不敏感）按分类过滤，互不交叉：
+  - 静态壁纸目录只接受图片：`jpg`、`jpeg`、`png`、`webp`、`bmp`、`gif`（其中的视频文件忽略）
+  - 视频壁纸目录只接受视频：`mp4`、`webm`、`mkv`、`mov`、`m4v`（其中的图片文件忽略）
+- 对两个列表中每个目录分别递归扫描；跳过以 `.` 开头的文件和目录
+- 目录不存在或不可读：跳过，记录到该目录的错误信息（设置里对应分类下的该行显示副标题警告）
+- 每个集合内部以规范化路径（realpath）去重；排序规则：文件名（大小写不敏感）升序，同名按完整路径升序
 - 扫描在后台线程执行；完成后通过主循环回到 UI 更新列表；每次重扫递增代数（generation），旧代数的结果丢弃
-- 目录增删后自动触发重扫
+- 任一分类的目录增删后自动触发重扫
 
 ### 6.2 缩略图生成
 
@@ -213,13 +216,13 @@ wallpaper-picker/
 
 - `Adw.ApplicationWindow`，默认 1100×750，最小 640×420
 - `Adw.HeaderBar`：
-  - 左侧：`添加目录` 图标按钮（打开文件夹选择器）、显示器 `Gtk.DropDown`
-  - 标题：`Adw.WindowTitle`，title “壁纸”，subtitle “后端：<当前后端名>”（无后端时“未选择后端”）；扫描/加载时显示 `Adw.Spinner`
-  - 右侧：设置图标按钮（打开设置对话框）
-- 内容：`Gtk.ScrolledWindow` → `Gtk.FlowBox`（`homogeneous`、`selection-mode = NONE`、自动换行、间距 12、外边距 16）
-- 空态（`Adw.StatusPage`）：
-  - 未配置目录：标题“还没有壁纸目录”，按钮“添加壁纸目录”
-  - 已配置目录但未扫到文件：标题“目录里没有找到图片或视频”，按钮“打开设置”
+  - 左侧：`添加目录` 图标按钮（打开文件夹选择器，添加到当前标签页对应的分类）、显示器 `Gtk.DropDown`
+  - 中间（title widget）：`Adw.ViewSwitcher`，绑定 `Adw.ViewStack`，两个页面为“静态壁纸”和“视频壁纸”
+  - 右侧：当前后端名小标签（“后端：<名称>”，无后端时“未选择后端”，过长省略）、扫描/加载时的 `Adw.Spinner`、设置图标按钮（打开设置对话框）
+- 内容：`Adw.ViewStack` 两个页面，每页为 `Gtk.ScrolledWindow` → `Gtk.FlowBox`（`homogeneous`、`selection-mode = NONE`、自动换行、间距 12、外边距 16）；静态页只显示静态目录扫出的图片，视频页只显示视频目录扫出的视频，各自维护滚动位置
+- 空态（每页各自的 `Adw.StatusPage`）：
+  - 静态页无静态目录：“还没有静态壁纸目录”，按钮“添加静态壁纸目录”；有目录但没扫到图片：“静态壁纸目录里没有找到图片”，按钮“打开设置”
+  - 视频页无视频目录：“还没有视频壁纸目录”，按钮“添加视频壁纸目录”；有目录但没扫到视频：“视频壁纸目录里没有找到视频”，按钮“打开设置”
   - 有文件但没有任何后端：正常显示缩略图墙，点击时 toast “请先在设置中添加后端”
 
 ### 7.2 缩略图瓷砖（`WallpaperTile`）
@@ -231,17 +234,20 @@ wallpaper-picker/
 
 ### 7.3 设置对话框（`SettingsDialog`）
 
-`Adw.PreferencesDialog`，标题“设置”，包含两组：
+`Adw.PreferencesDialog`，标题“设置”，包含三组：
 
-- **壁纸目录**
+- **静态壁纸目录**
   - 每行：路径（`Adw.ActionRow`），目录无效时副标题显示“目录不存在或不可读”，右侧删除按钮
-  - 末行：“添加目录”，点击打开 `Gtk.FileDialog` 选择文件夹，确认后追加到配置并重扫
+  - 末行：“添加静态壁纸目录”，点击打开 `Gtk.FileDialog` 选择文件夹，确认后追加到 `static_directories` 并重扫
+- **视频壁纸目录**
+  - 每行：路径（`Adw.ActionRow`），目录无效时副标题显示“目录不存在或不可读”，右侧删除按钮
+  - 末行：“添加视频壁纸目录”，点击打开 `Gtk.FileDialog` 选择文件夹，确认后追加到 `video_directories` 并重扫
 - **后端**
   - 每行：名称 + 类型徽标（“执行一次” / “常驻进程”）为标题，命令模板为副标题；前缀为单选按钮用于设为当前后端；右侧编辑、删除按钮
   - 末行：“添加后端”，打开 `BackendEditorDialog`
   - 删除当前后端后按 3.1 规则回退；列表为空时显示说明文字提示添加
 
-任何改动立即写配置；目录改动触发重扫；后端改动刷新主窗口 subtitle。
+任何改动立即写配置；目录改动触发重扫；后端改动刷新主窗口的后端名标签。
 
 ### 7.4 后端编辑对话框（`BackendEditorDialog`）
 
@@ -264,7 +270,7 @@ wallpaper-picker/
 | --- | --- |
 | 配置文件损坏 | 日志 + toast，使用默认配置；下次保存覆盖 |
 | state.json 损坏 | 忽略内容，视为空列表并覆盖 |
-| 目录不存在/无权限 | 跳过扫描，设置行显示警告 |
+| 目录不存在/无权限 | 跳过该目录扫描，设置里对应分类的该行显示警告 |
 | 缩略图生成失败 | 占位图标，不写缓存 |
 | 缺少 `ffmpeg` | 视频条目显示占位图标与说明 |
 | 模板校验失败 | 编辑对话框内错误提示，禁止保存 |
@@ -286,12 +292,13 @@ wallpaper-picker/
   - `{path}` 替换为含空格、引号、`$`、中文的路径时保持字面值
   - `{output}` 替换与 `has_output` 判断
 - `ConfigStore`
-  - 首次启动的默认值与预置后端
-  - JSON 往返一致
+  - 首次启动的默认值与预置后端；两组目录默认为空
+  - JSON 往返一致（含 `static_directories` 与 `video_directories` 各自独立）
   - 损坏 JSON 回退默认配置
   - 原子保存生成目标文件
   - 删除当前后端后的 `active_backend` 回退
 - `LibraryScanner`
+  - 静态目录只收图片、视频目录只收视频（交叉放入的文件被忽略）
   - 扩展名大小写不敏感；隐藏文件/目录跳过；未知扩展名跳过；递归扫描；realpath 去重
 - `ThumbnailCache`
   - 缓存键随路径/mtime/size/尺寸变化
@@ -300,7 +307,7 @@ wallpaper-picker/
 
 ### 9.2 手动验证（niri 下）
 
-- 添加包含图片和视频（`~/Pictures/wallpapers` 有 jpg/png/webm）的目录，缩略图全部出现，视频有画面和角标；第二次打开直接命中缓存
+- 静态壁纸目录添加 `~/Pictures/wallpapers`（含 jpg/png），视频壁纸目录添加 `~/Pictures/wallpapers/video`（含 webm）：两个标签页分别显示对应缩略图，视频有画面和角标，静态页不出现视频、视频页不出现图片；第二次打开直接命中缓存
 - 只用一块屏、全部显示器分别应用 `wallpaper set`（执行一次）与 `swaybg`（常驻）
 - 常驻后端切换到其他后端后旧进程被结束（`pgrep` 验证）
 - 关闭并重开选择器，再应用时旧的常驻进程按 state.json 被接管并结束，不出现重复进程
@@ -320,7 +327,7 @@ meson test -C build
 
 ## 11. 验收标准
 
-- 能配置多个壁纸目录并以缩略图墙展示图片与视频
+- 静态壁纸目录、视频壁纸目录可分别添加/删除，主界面两个标签页分别以缩略图墙展示对应类型的壁纸
 - 能配置、编辑、删除、切换多个后端；模板校验正确执行
 - 支持“执行一次”和“常驻进程”两种后端；切壁纸或切后端时旧常驻进程被正确替换
 - 主窗口可选择“全部显示器”或单个输出，按 4.2 规则生效
