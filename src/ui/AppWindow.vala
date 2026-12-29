@@ -39,6 +39,7 @@ public class AppWindow : Adw.ApplicationWindow {
         this.config = config;
 
         set_title ("壁纸");
+        set_icon_name ("com.paxseeker.WallpaperPicker");
         set_default_size (1100, 750);
         set_size_request (640, 420);
 

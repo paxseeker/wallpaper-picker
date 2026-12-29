@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpaper Picker
+Name[zh_CN]=壁纸选择器
+Comment=Choose local static and video wallpapers
+Comment[zh_CN]=从本地目录选择并应用静态或视频壁纸
+Exec=wallpaper-picker
+Icon=com.paxseeker.WallpaperPicker
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=wallpaper;background;desktop;picker;壁纸;壁纸选择器;背景;
+StartupNotify=true

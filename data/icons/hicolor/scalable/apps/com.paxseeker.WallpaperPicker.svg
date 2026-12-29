@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="appClip">
+      <rect x="24" y="24" width="464" height="464" rx="104"/>
+    </clipPath>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0D1638"/>
+      <stop offset="0.46" stop-color="#1D3768"/>
+      <stop offset="0.76" stop-color="#35527F"/>
+      <stop offset="1" stop-color="#101C3C"/>
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="0.68" cy="0.31" r="0.54">
+      <stop offset="0" stop-color="#FFD58F" stop-opacity="0.82"/>
+      <stop offset="0.42" stop-color="#FF8A63" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#FF6B6B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFF8DA"/>
+      <stop offset="0.46" stop-color="#FFD47D"/>
+      <stop offset="1" stop-color="#FF6D5E"/>
+    </linearGradient>
+    <linearGradient id="farRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7764A6"/>
+      <stop offset="1" stop-color="#38366F"/>
+    </linearGradient>
+    <linearGradient id="midRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A8A96"/>
+      <stop offset="1" stop-color="#153553"/>
+    </linearGradient>
+    <linearGradient id="foreRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#142B4E"/>
+      <stop offset="1" stop-color="#071329"/>
+    </linearGradient>
+    <linearGradient id="bottomFade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#071027" stop-opacity="0"/>
+      <stop offset="0.48" stop-color="#071027" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#060D20" stop-opacity="0.86"/>
+    </linearGradient>
+    <linearGradient id="tileWarm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFD88A"/>
+      <stop offset="0.55" stop-color="#FF9D69"/>
+      <stop offset="1" stop-color="#E85762"/>
+    </linearGradient>
+    <linearGradient id="tileTeal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#69CBB8"/>
+      <stop offset="1" stop-color="#1D5C7B"/>
+    </linearGradient>
+    <linearGradient id="tileNight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9A87E0"/>
+      <stop offset="1" stop-color="#292C66"/>
+    </linearGradient>
+    <clipPath id="tileClip1">
+      <rect x="74" y="386" width="112" height="78" rx="18"/>
+    </clipPath>
+    <clipPath id="tileClip2">
+      <rect x="200" y="386" width="112" height="78" rx="18"/>
+    </clipPath>
+    <clipPath id="tileClip3">
+      <rect x="326" y="386" width="112" height="78" rx="18"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#appClip)">
+    <rect x="24" y="24" width="464" height="464" fill="url(#sky)"/>
+    <rect x="24" y="24" width="464" height="464" fill="url(#sunGlow)"/>
+    <circle cx="350" cy="171" r="102" fill="#FFBE75" opacity="0.14"/>
+    <circle cx="350" cy="171" r="72" fill="url(#sun)"/>
+
+    <path d="M24 304 L98 242 L148 274 L228 194 L302 264 L366 226 L488 306 L488 488 L24 488 Z"
+          fill="url(#farRidge)"/>
+    <path d="M24 354 L88 306 L146 334 L214 276 L278 324 L334 300 L392 342 L444 314 L488 350 L488 488 L24 488 Z"
+          fill="url(#midRidge)"/>
+    <path d="M214 276 L239 299 L221 294 L210 305 L193 297 Z" fill="#EAF4FF" opacity="0.86"/>
+    <path d="M88 306 L106 321 L94 318 L84 326 L74 320 Z" fill="#EAF4FF" opacity="0.46"/>
+
+    <path d="M24 392 C92 360 154 376 224 390 C298 404 356 360 424 372 C454 378 476 390 488 398 L488 488 L24 488 Z"
+          fill="url(#foreRidge)"/>
+    <rect x="24" y="342" width="464" height="146" fill="url(#bottomFade)"/>
+
+    <g clip-path="url(#tileClip1)">
+      <rect x="74" y="386" width="112" height="78" fill="url(#tileWarm)"/>
+      <circle cx="144" cy="412" r="14" fill="#FFF4C8" opacity="0.94"/>
+      <path d="M70 456 L108 430 L132 444 L158 422 L190 450 L190 472 L70 472 Z" fill="#3A2541" opacity="0.68"/>
+    </g>
+    <rect x="74" y="386" width="112" height="78" rx="18" fill="none" stroke="#FFF0C8" stroke-width="4"/>
+
+    <g clip-path="url(#tileClip2)">
+      <rect x="200" y="386" width="112" height="78" fill="url(#tileTeal)"/>
+      <circle cx="275" cy="411" r="10" fill="#E4FFF8" opacity="0.8"/>
+      <path d="M196 456 L232 432 L258 446 L286 424 L316 450 L316 472 L196 472 Z" fill="#0D2A41" opacity="0.72"/>
+    </g>
+    <rect x="200" y="386" width="112" height="78" rx="18" fill="none" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="2"/>
+
+    <g clip-path="url(#tileClip3)">
+      <rect x="326" y="386" width="112" height="78" fill="url(#tileNight)"/>
+      <circle cx="394" cy="410" r="11" fill="#FFE9A8" opacity="0.9"/>
+      <path d="M322 456 L360 432 L386 446 L414 426 L442 452 L442 472 L322 472 Z" fill="#10173B" opacity="0.78"/>
+    </g>
+    <rect x="326" y="386" width="112" height="78" rx="18" fill="none" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="2"/>
+  </g>
+
+  <rect x="25" y="25" width="462" height="462" rx="103" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2"/>
+</svg>

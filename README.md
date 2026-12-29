@@ -30,7 +30,17 @@ nix build .#
 ./result/bin/wallpaper-picker
 ```
 
-构建产物为 `result/bin/wallpaper-picker`，启动脚本会把 `ffmpeg` 加入 `PATH`，可直接运行。
+构建产物为 `result/bin/wallpaper-picker`，启动脚本会把 `ffmpeg` 加入 `PATH`，可直接运行。构建同时会安装桌面入口和图标：
+
+- `share/applications/com.paxseeker.WallpaperPicker.desktop`
+- `share/icons/hicolor/scalable/apps/com.paxseeker.WallpaperPicker.svg`
+- `share/icons/hicolor/256x256/apps/com.paxseeker.WallpaperPicker.png`
+
+安装到用户环境后，应用启动器中会出现“壁纸选择器”：
+
+```bash
+nix profile install .#
+```
 
 ### 开发
 

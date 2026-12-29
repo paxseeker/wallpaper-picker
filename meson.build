@@ -48,3 +48,12 @@ app_sources = files(
 executable('wallpaper-picker', app_sources + core_sources,
   dependencies: core_deps + [gtk_dep, adw_dep],
   install: true)
+
+install_data('data/com.paxseeker.WallpaperPicker.desktop',
+  install_dir: join_paths(get_option('datadir'), 'applications'))
+
+install_data('data/icons/hicolor/scalable/apps/com.paxseeker.WallpaperPicker.svg',
+  install_dir: join_paths(get_option('datadir'), 'icons', 'hicolor', 'scalable', 'apps'))
+
+install_data('data/icons/hicolor/256x256/apps/com.paxseeker.WallpaperPicker.png',
+  install_dir: join_paths(get_option('datadir'), 'icons', 'hicolor', '256x256', 'apps'))
