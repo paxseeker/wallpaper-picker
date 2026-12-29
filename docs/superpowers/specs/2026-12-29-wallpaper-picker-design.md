@@ -19,11 +19,11 @@
 
 ## 2. 技术栈与项目结构
 
-- 语言与库：Vala 0.56、GTK4、libadwaita、json-glib
+- 语言与库：Vala 0.56、GTK4、libadwaita、json-glib、libgee（`gee-0.8`）
 - 构建：meson + ninja
 - 视频缩略图：运行时调用 `ffmpeg`（本机已有）
 - 显示器枚举：GDK（`Gdk.Display.get_monitors()` + `Gdk.Monitor.get_connector()`），不调用 niri IPC
-- 用 Nix flake 管理开发环境与打包：输入 `github:NixOS/nixpkgs/nixos-26.05`，`devShells.default` 提供 `vala`、`gtk4`、`libadwaita`、`json-glib`、`meson`、`ninja`、`pkg-config`、`ffmpeg`；`packages.default` 提供 `wallpaper-picker` 安装包；提交 `flake.lock`
+- 用 Nix flake 管理开发环境与打包：输入 `github:NixOS/nixpkgs/nixos-26.05`，`devShells.default` 提供 `vala`、`gtk4`、`libadwaita`、`json-glib`、`libgee`、`meson`、`ninja`、`pkg-config`、`ffmpeg`；`packages.default` 提供 `wallpaper-picker` 安装包；提交 `flake.lock`
 
 目录结构：
 
@@ -44,7 +44,8 @@ wallpaper-picker/
 │   ├── backend/
 │   │   ├── CommandTemplate.vala # 命令模板解析、校验、占位符替换
 │   │   ├── Outputs.vala         # GDK 显示器枚举
-│   │   └── BackendRunner.vala   # 命令调用、常驻进程管理、state.json
+│   │   ├── ProcessState.vala    # state.json 条目与读写
+│   │   └── BackendRunner.vala   # 命令调用、常驻进程管理
 │   └── ui/
 │       ├── AppWindow.vala       # 主窗口
 │       ├── WallpaperTile.vala   # 缩略图瓷砖
