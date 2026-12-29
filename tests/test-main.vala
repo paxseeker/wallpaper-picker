@@ -3,5 +3,6 @@ public static int main (string[] args) {
     WallpaperPickerTests.add_config_store_tests ();
     WallpaperPickerTests.add_command_template_tests ();
     WallpaperPickerTests.add_library_scanner_tests ();
+    WallpaperPickerTests.add_thumbnail_cache_tests ();
     return Test.run ();
 }

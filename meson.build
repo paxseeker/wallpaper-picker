@@ -15,8 +15,11 @@ core_sources = files(
   'src/backend/CommandTemplate.vala',
   'src/library/WallpaperItem.vala',
   'src/library/LibraryScanner.vala',
+  'src/library/ThumbnailCache.vala',
 )
-core_deps = [glib_dep, gobject_dep, gio_dep, gee_dep, json_dep, gdk_pixbuf_dep]
+cc = meson.get_compiler('c')
+math_dep = cc.find_library('m', required: false)
+core_deps = [glib_dep, gobject_dep, gio_dep, gee_dep, json_dep, gdk_pixbuf_dep, math_dep]
 
 test_sources = files(
   'tests/test-main.vala',
@@ -24,6 +27,7 @@ test_sources = files(
   'tests/test-config-store.vala',
   'tests/test-command-template.vala',
   'tests/test-library-scanner.vala',
+  'tests/test-thumbnail-cache.vala',
 )
 test_exe = executable('test-wallpaper-picker', test_sources + core_sources, dependencies: core_deps)
 test('unit', test_exe, timeout: 120)
