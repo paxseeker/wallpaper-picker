@@ -46,4 +46,5 @@ app_sources = files(
   'src/ui/AppWindow.vala',
 )
 executable('wallpaper-picker', app_sources + core_sources,
-  dependencies: core_deps + [gtk_dep, adw_dep])
+  dependencies: core_deps + [gtk_dep, adw_dep],
+  install: true)
