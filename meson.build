@@ -8,6 +8,8 @@ gio_dep = dependency('gio-2.0')
 gee_dep = dependency('gee-0.8')
 json_dep = dependency('json-glib-1.0')
 gdk_pixbuf_dep = dependency('gdk-pixbuf-2.0')
+gtk_dep = dependency('gtk4')
+adw_dep = dependency('libadwaita-1')
 
 core_sources = files(
   'src/config/Config.vala',
@@ -34,3 +36,12 @@ test_sources = files(
 )
 test_exe = executable('test-wallpaper-picker', test_sources + core_sources, dependencies: core_deps)
 test('unit', test_exe, timeout: 120)
+
+app_sources = files(
+  'src/main.vala',
+  'src/ui/BackendEditorDialog.vala',
+  'src/ui/SettingsDialog.vala',
+  'src/ui/AppWindow.vala',
+)
+executable('wallpaper-picker', app_sources + core_sources,
+  dependencies: core_deps + [gtk_dep, adw_dep])

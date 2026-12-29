@@ -1,0 +1,244 @@
+namespace WallpaperPicker {
+
+public class SettingsDialog : Adw.PreferencesDialog {
+    public signal void changed (bool directories_changed);
+
+    private Config config;
+    private ConfigStore store;
+    private Adw.PreferencesGroup static_group;
+    private Adw.PreferencesGroup video_group;
+    private Adw.PreferencesGroup backend_group;
+
+    public SettingsDialog (Config config, ConfigStore store) {
+        this.config = config;
+        this.store = store;
+        this.title = "设置";
+
+        var page = new Adw.PreferencesPage ();
+
+        static_group = new Adw.PreferencesGroup ();
+        static_group.set_title ("静态壁纸目录");
+        video_group = new Adw.PreferencesGroup ();
+        video_group.set_title ("视频壁纸目录");
+        backend_group = new Adw.PreferencesGroup ();
+        backend_group.set_title ("后端");
+
+        page.add (static_group);
+        page.add (video_group);
+        page.add (backend_group);
+        this.add (page);
+
+        rebuild_static_group ();
+        rebuild_video_group ();
+        rebuild_backend_group ();
+    }
+
+    private static void collect_rows (Gtk.Widget widget, Gee.ArrayList<Gtk.Widget> rows) {
+        Gtk.Widget? child = widget.get_first_child ();
+        while (child != null) {
+            Gtk.Widget? next = child.get_next_sibling ();
+            if (child is Adw.PreferencesRow) {
+                rows.add (child);
+            } else {
+                collect_rows (child, rows);
+            }
+            child = next;
+        }
+    }
+
+    private static void clear_group (Adw.PreferencesGroup group) {
+        var rows = new Gee.ArrayList<Gtk.Widget> ();
+        collect_rows (group, rows);
+        foreach (var row in rows) {
+            group.remove (row);
+        }
+    }
+
+    private static bool is_readable_directory (string path) {
+        return FileUtils.test (path, FileTest.IS_DIR)
+            && Posix.access (path, Posix.R_OK | Posix.X_OK) == 0;
+    }
+
+    private void persist () {
+        if (!store.save (config)) {
+            printerr ("无法保存设置\n");
+        }
+    }
+
+    private void rebuild_static_group () {
+        rebuild_directory_group (static_group, config.static_directories, KIND_STATIC);
+    }
+
+    private void rebuild_video_group () {
+        rebuild_directory_group (video_group, config.video_directories, KIND_VIDEO);
+    }
+
+    private void rebuild_directory_group (Adw.PreferencesGroup group,
+                                          Gee.ArrayList<string> dirs,
+                                          string kind) {
+        clear_group (group);
+
+        foreach (var dir in dirs) {
+            group.add (create_directory_row (dirs, kind, dir));
+        }
+
+        var add_row = new Adw.ActionRow ();
+        add_row.set_title (kind == KIND_STATIC ? "添加静态壁纸目录" : "添加视频壁纸目录");
+        add_row.add_prefix (new Gtk.Image.from_icon_name ("list-add-symbolic"));
+        add_row.set_activatable (true);
+        add_row.activated.connect (() => {
+            choose_directory (dirs, kind);
+        });
+        group.add (add_row);
+    }
+
+    private Adw.ActionRow create_directory_row (Gee.ArrayList<string> dirs,
+                                                string kind, string dir_path) {
+        var row = new Adw.ActionRow ();
+        row.set_title (dir_path);
+        if (!is_readable_directory (dir_path)) {
+            row.set_subtitle ("目录不存在或不可读");
+        }
+
+        var delete_button = new Gtk.Button.from_icon_name ("user-trash-symbolic");
+        delete_button.add_css_class ("flat");
+        delete_button.set_valign (Gtk.Align.CENTER);
+        delete_button.set_tooltip_text ("移除目录");
+        delete_button.clicked.connect (() => {
+            dirs.remove (dir_path);
+            persist ();
+            if (kind == KIND_STATIC) {
+                rebuild_static_group ();
+            } else {
+                rebuild_video_group ();
+            }
+            changed (true);
+        });
+        row.add_suffix (delete_button);
+        return row;
+    }
+
+    private void choose_directory (Gee.ArrayList<string> dirs, string kind) {
+        var dialog = new Gtk.FileDialog ();
+        dialog.set_title (kind == KIND_STATIC ? "选择静态壁纸目录" : "选择视频壁纸目录");
+        dialog.set_modal (true);
+        Gtk.Window? parent = this.get_root () as Gtk.Window;
+        dialog.select_folder.begin (parent, null, (obj, res) => {
+            try {
+                var folder = dialog.select_folder.end (res);
+                if (folder == null) {
+                    return;
+                }
+                string? path = folder.get_path ();
+                if (path == null || path == "" || dirs.contains (path)) {
+                    return;
+                }
+                dirs.add (path);
+                persist ();
+                if (kind == KIND_STATIC) {
+                    rebuild_static_group ();
+                } else {
+                    rebuild_video_group ();
+                }
+                changed (true);
+            } catch (Error e) {
+                // 用户取消选择
+            }
+        });
+    }
+
+    private void rebuild_backend_group () {
+        clear_group (backend_group);
+        backend_group.set_description (config.backends.size == 0
+            ? "还没有后端，点击下方添加"
+            : "选中的是当前应用壁纸的后端");
+
+        foreach (var backend in config.backends) {
+            backend_group.add (create_backend_row (backend));
+        }
+
+        var add_row = new Adw.ActionRow ();
+        add_row.set_title ("添加后端");
+        add_row.add_prefix (new Gtk.Image.from_icon_name ("list-add-symbolic"));
+        add_row.set_activatable (true);
+        add_row.activated.connect (() => {
+            var editor = new BackendEditorDialog (null);
+            editor.saved.connect ((created) => {
+                config.add_backend (created);
+                if (config.active_backend == null) {
+                    config.active_backend = created.id;
+                }
+                persist ();
+                rebuild_backend_group ();
+                changed (false);
+            });
+            editor.present (this);
+        });
+        backend_group.add (add_row);
+    }
+
+    private Adw.ActionRow create_backend_row (Backend current) {
+        string backend_id = current.id;
+        var row = new Adw.ActionRow ();
+        row.set_title (current.name);
+        row.set_subtitle (current.command);
+        row.set_subtitle_lines (1);
+
+        var check = new Gtk.CheckButton ();
+        check.set_active (config.active_backend == backend_id);
+        check.set_valign (Gtk.Align.CENTER);
+        check.set_tooltip_text ("设为当前后端");
+        check.toggled.connect (() => {
+            if (check.get_active ()) {
+                config.set_active_backend (backend_id);
+                persist ();
+                rebuild_backend_group ();
+                changed (false);
+            } else {
+                rebuild_backend_group ();
+            }
+        });
+        row.add_prefix (check);
+
+        var badge = new Gtk.Label (current.mode == BackendMode.PERSISTENT
+            ? "常驻进程" : "执行一次");
+        badge.add_css_class ("caption");
+        badge.add_css_class ("dim-label");
+        badge.set_valign (Gtk.Align.CENTER);
+        row.add_suffix (badge);
+
+        var edit_button = new Gtk.Button.from_icon_name ("document-edit-symbolic");
+        edit_button.add_css_class ("flat");
+        edit_button.set_valign (Gtk.Align.CENTER);
+        edit_button.set_tooltip_text ("编辑");
+        edit_button.clicked.connect (() => {
+            var editor = new BackendEditorDialog (current);
+            editor.saved.connect ((edited) => {
+                current.name = edited.name;
+                current.command = edited.command;
+                current.mode = edited.mode;
+                persist ();
+                rebuild_backend_group ();
+                changed (false);
+            });
+            editor.present (this);
+        });
+        row.add_suffix (edit_button);
+
+        var delete_button = new Gtk.Button.from_icon_name ("user-trash-symbolic");
+        delete_button.add_css_class ("flat");
+        delete_button.set_valign (Gtk.Align.CENTER);
+        delete_button.set_tooltip_text ("删除");
+        delete_button.clicked.connect (() => {
+            config.remove_backend (backend_id);
+            persist ();
+            rebuild_backend_group ();
+            changed (false);
+        });
+        row.add_suffix (delete_button);
+
+        return row;
+    }
+}
+
+}
