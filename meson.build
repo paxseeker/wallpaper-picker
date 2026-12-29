@@ -10,6 +10,7 @@ gdk_pixbuf_dep = dependency('gdk-pixbuf-2.0')
 core_sources = files(
   'src/config/Config.vala',
   'src/config/ConfigStore.vala',
+  'src/backend/CommandTemplate.vala',
 )
 core_deps = [glib_dep, gobject_dep, gio_dep, gee_dep, json_dep, gdk_pixbuf_dep]
 
@@ -17,6 +18,7 @@ test_sources = files(
   'tests/test-main.vala',
   'tests/test-utils.vala',
   'tests/test-config-store.vala',
+  'tests/test-command-template.vala',
 )
 test_exe = executable('test-wallpaper-picker', test_sources + core_sources, dependencies: core_deps)
 test('unit', test_exe, timeout: 120)
