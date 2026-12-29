@@ -30,7 +30,7 @@
 - `Backend? get_backend_for_kind (string kind)`：按类型取绑定后端；未绑定或后端不存在时返回 `null`。
 - `void set_backend_for_kind (string kind, string? backend_id)`：`backend_id` 为 `null` 或空字符串时清除该类型绑定；非空时仅当 `find_backend (backend_id) != null` 才写入，否则不变。
 - `void remove_backend (string id)`：删除后端后，清除所有绑定到该后端的类型（全部变为未绑定），不回退到第一个后端。
-- `Config.create_default ()` 中静态和视频都绑定预置的 `wallpaper-daemon` ID。
+- `Config.create_default ()` 默认不预置任何后端，静态和视频均未绑定（`backend_bindings` 为空）。
 
 `static` / `video` 仍是内置类型标识，继续通过现有 `KIND_STATIC` / `KIND_VIDEO` 常量使用。`set_backend_for_kind` 对未知 kind 也可写条目不报错，为以后扩展留边界；当前 UI 只展示静态和视频。
 
@@ -67,7 +67,7 @@
 - 只有旧 `active_backend`：
   - 非空字符串且在已解析后端中存在：静态和视频都绑定到它。
   - 非空字符串但后端不存在、`null` 或空字符串：静态和视频都未绑定。
-- 两者都不存在：保留默认绑定，即静态和视频都尝试绑定 `wallpaper-daemon`；若当前后端列表中没有该 ID，则视为未绑定。
+- 两者都不存在：保留默认状态，即静态和视频均未绑定（`backend_bindings` 为空）。
 
 ## 界面
 
@@ -101,7 +101,7 @@
 
 单元测试（`tests/test-config-store.vala`）：
 
-- 默认配置静态和视频都绑定 `wallpaper-daemon`。
+- 默认配置不预置后端，静态和视频都未绑定。
 - 设置/清除某类型绑定；绑定不存在的后端 ID 不生效；同一后端可绑定两类；未知 kind 可存取。
 - 序列化/解析往返：两类分别绑定不同后端、一类绑定一类未绑定、两类都未绑定；序列化结果不再包含 `active_backend`。
 - 删除被绑定后端后，所有引用它的类型变为未绑定，其余绑定保留。

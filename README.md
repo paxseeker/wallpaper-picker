@@ -59,7 +59,7 @@ meson test -C build --print-errorlogs
 | 常驻进程状态 | `~/.cache/wallpaper-picker/state.json` |
 | 缩略图缓存 | `~/.cache/wallpaper-picker/thumbs/` |
 
-配置 JSON 主要字段：
+配置 JSON 主要字段（示例为手动添加后端并绑定后的状态；首次启动为空配置）：
 
 ```json
 {
@@ -81,7 +81,7 @@ meson test -C build --print-errorlogs
 }
 ```
 
-`mode` 取值为 `oneshot` 或 `persistent`；`selected_output` 为 `all` 或具体输出名（如 `eDP-1`）。`backend_bindings` 把壁纸类型（`static` / `video`）映射到后端 `id`：缺少某个 key 或值为 `null`/空字符串表示该类型未绑定（未绑定项不会写出），可以为两类指定同一个后端；指向不存在后端的 ID 读取时按未绑定处理，`backend_bindings` 不是对象或值类型非法时按配置损坏处理。旧配置中的 `active_backend` 会自动迁移：有效后端 ID 同时绑定静态和视频，`null`/空/不存在的后端使两类都未绑定；同时存在两种字段时以 `backend_bindings` 为准，保存后不再写 `active_backend`。配置文件损坏时回退默认配置（含首次启动预置后端，两组目录为空，静态和视频默认都绑定 `wallpaper daemon`）。
+`mode` 取值为 `oneshot` 或 `persistent`；`selected_output` 为 `all` 或具体输出名（如 `eDP-1`）。`backend_bindings` 把壁纸类型（`static` / `video`）映射到后端 `id`：缺少某个 key 或值为 `null`/空字符串表示该类型未绑定（未绑定项不会写出），可以为两类指定同一个后端；指向不存在后端的 ID 读取时按未绑定处理，`backend_bindings` 不是对象或值类型非法时按配置损坏处理。旧配置中的 `active_backend` 会自动迁移：有效后端 ID 同时绑定静态和视频，`null`/空/不存在的后端使两类都未绑定；同时存在两种字段时以 `backend_bindings` 为准，保存后不再写 `active_backend`。首次启动不预置任何后端：后端列表为空、两组目录为空、静态和视频均未绑定；配置文件损坏时也回退到该默认配置。
 
 ## 后端命令模板
 
@@ -100,13 +100,7 @@ meson test -C build --print-errorlogs
 | 单个输出 | 否 | 不执行，toast 提示模板缺少 `{output}` |
 | 无可用输出 | 任意 | 不执行，toast 提示 |
 
-首次启动预置后端：
-
-| 名称 | 命令模板 | 类型 |
-| --- | --- | --- |
-| `swaybg` | `swaybg -o {output} -i {path}` | `persistent` |
-| `wallpaper daemon` | `wallpaper set {path} {output}` | `oneshot`（首次启动默认绑定静态和视频） |
-| `zpaper` | `zpaper -o {output} -i {path}` | `persistent` |
+首次启动不预置任何后端：后端列表为空，静态和视频均未绑定。请在设置中点击“添加后端”手动填写名称、命令模板和类型，再到“类型绑定”里为静态/视频选择对应后端（例如静态可用 `swaybg -o {output} -i {path}`，视频可用 `mpvpaper -o {output} {path}` 等，具体以本机安装的后端为准）。
 
 后端绑定规则：
 
@@ -131,12 +125,13 @@ meson test -C build --print-errorlogs
 
 - [ ] 静态目录添加 `~/Pictures/wallpapers`，视频目录添加 `~/Pictures/wallpapers/video`：两个标签页分别显示对应缩略图，视频有画面和 `▶` 角标；静态页不出现视频，视频页不出现图片；第二次打开直接命中缓存。
 - [ ] 安装/启动后点击“添加壁纸目录”能正常打开文件选择器，不崩溃。
+- [ ] 没有配置文件（或配置损坏回退）首次启动时，后端列表为空，“类型绑定”两行只有“未绑定”；点击任意壁纸提示先选择后端且不执行命令。
 - [ ] 设置页“类型绑定”中切换静态/视频后端下拉框，`config.json` 的 `backend_bindings` 分别更新且互不影响；选择“未绑定”后对应 key 不再写出；编辑后端名称后绑定保持；删除被绑定后端后对应下拉框回到“未绑定”，删除同时绑定两类的后端后两类都变为未绑定。
 - [ ] 切换“静态壁纸”和“视频壁纸”标签页时，顶栏分别显示“静态后端：…”和“视频后端：…”；在一类未绑定时显示“未绑定”。
 - [ ] 为静态、视频绑定不同后端，分别点击两类缩略图，确认只调用各自绑定的后端（可用临时 stub 脚本记录参数）。
 - [ ] 把某类型设为“未绑定”后点击该类型壁纸，toast 提示“请先在设置中为静态/视频壁纸选择后端”，且不执行任何后端命令。
 - [ ] 用只含旧字段 `active_backend` 的配置启动，确认静态和视频都绑定到该后端且保存后改写为 `backend_bindings`；`active_backend` 为 `null` 或指向不存在的后端时两类均未绑定。
-- [ ] 单屏输出与“全部显示器”分别应用 `wallpaper set`（执行一次）和 `swaybg`（常驻）结果正确。
+- [ ] 手动添加 `wallpaper set {path} {output}`（执行一次）和 `swaybg -o {output} -i {path}`（常驻）后端并绑定后，单屏输出与“全部显示器”分别应用结果正确。
 - [ ] 常驻后端应用后切换到其他后端并再次应用，旧常驻进程被结束（`pgrep` 验证）。
 - [ ] 关闭并重开选择器，再应用时旧的常驻进程按 `state.json` 被接管并结束，不出现重复进程。
 - [ ] 非法命令、缺失程序、单显示器但模板无 `{output}`、无可用显示器、对应类型未绑定后端等场景均有 toast 提示且应用不崩溃。

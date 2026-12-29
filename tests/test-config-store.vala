@@ -2,22 +2,44 @@ using WallpaperPicker;
 
 namespace WallpaperPickerTests {
 
+private Backend make_test_backend (string id, string name, string command, BackendMode mode) {
+    var backend = new Backend ();
+    backend.id = id;
+    backend.name = name;
+    backend.command = command;
+    backend.mode = mode;
+    return backend;
+}
+
+private void add_test_backends (Config config) {
+    config.add_backend (make_test_backend (
+        "swaybg", "swaybg", "swaybg -o {output} -i {path}", BackendMode.PERSISTENT));
+    config.add_backend (make_test_backend (
+        "wallpaper-daemon", "wallpaper daemon", "wallpaper set {path} {output}",
+        BackendMode.ONESHOT));
+    config.add_backend (make_test_backend (
+        "zpaper", "zpaper", "zpaper -o {output} -i {path}", BackendMode.PERSISTENT));
+}
+
 public static void add_config_store_tests () {
     Test.add_func ("/config/default", () => {
         var c = Config.create_default ();
         assert (c.static_directories.is_empty);
         assert (c.video_directories.is_empty);
         assert (c.selected_output == "all");
-        assert (c.backends.size == 3);
-        assert (c.get_backend_for_kind (KIND_STATIC) == c.find_backend ("wallpaper-daemon"));
-        assert (c.get_backend_for_kind (KIND_VIDEO) == c.find_backend ("wallpaper-daemon"));
-        assert (c.get_backend_for_kind (KIND_VIDEO).name == "wallpaper daemon");
-        assert (c.find_backend ("swaybg").command == "swaybg -o {output} -i {path}");
-        assert (c.find_backend ("zpaper").mode == BackendMode.PERSISTENT);
+        assert (c.backends.is_empty);
+        assert (c.backend_bindings.is_empty);
+        assert (c.get_backend_for_kind (KIND_STATIC) == null);
+        assert (c.get_backend_for_kind (KIND_VIDEO) == null);
+        var parsed = ConfigStore.parse (ConfigStore.serialize (c));
+        assert (parsed != null && parsed.backends.is_empty && parsed.backend_bindings.is_empty);
+        assert (parsed.get_backend_for_kind (KIND_STATIC) == null);
+        assert (parsed.get_backend_for_kind (KIND_VIDEO) == null);
     });
 
     Test.add_func ("/config/bindings", () => {
         var c = Config.create_default ();
+        add_test_backends (c);
         c.set_backend_for_kind (KIND_STATIC, "swaybg");
         c.set_backend_for_kind (KIND_VIDEO, "zpaper");
         assert (c.get_backend_for_kind (KIND_STATIC).id == "swaybg");
@@ -44,6 +66,7 @@ public static void add_config_store_tests () {
 
     Test.add_func ("/config/remove-bound-backend", () => {
         var c = Config.create_default ();
+        add_test_backends (c);
         c.set_backend_for_kind (KIND_STATIC, "swaybg");
         c.set_backend_for_kind (KIND_VIDEO, "swaybg");
         c.remove_backend ("swaybg");
@@ -62,6 +85,9 @@ public static void add_config_store_tests () {
 
     Test.add_func ("/config/roundtrip", () => {
         var c = Config.create_default ();
+        add_test_backends (c);
+        c.set_backend_for_kind (KIND_STATIC, "swaybg");
+        c.set_backend_for_kind (KIND_VIDEO, "wallpaper-daemon");
         c.static_directories.add ("/a/static dir");
         c.video_directories.add ("/a/video");
         c.selected_output = "DP-1";
@@ -79,6 +105,7 @@ public static void add_config_store_tests () {
 
     Test.add_func ("/config/roundtrip-bindings", () => {
         var c = Config.create_default ();
+        add_test_backends (c);
         c.set_backend_for_kind (KIND_STATIC, "swaybg");
         c.set_backend_for_kind (KIND_VIDEO, null);
         string json = ConfigStore.serialize (c);
@@ -135,14 +162,15 @@ public static void add_config_store_tests () {
         string path = Path.build_filename (dir, "sub", "config.json");
         var store = new ConfigStore (path);
         var c = store.load ();
-        assert (!store.last_load_failed && c.backends.size == 3);
+        assert (!store.last_load_failed && c.backends.is_empty && c.backend_bindings.is_empty);
         c.static_directories.add ("/x");
         assert (store.save (c));
         assert (new ConfigStore (path).load ().static_directories.get (0) == "/x");
         write_file (path, "{broken");
         var bad = new ConfigStore (path);
         var fallback = bad.load ();
-        assert (bad.last_load_failed && fallback.backends.size == 3);
+        assert (bad.last_load_failed && fallback.backends.is_empty
+                && fallback.backend_bindings.is_empty);
         remove_tree (dir);
     });
 }

@@ -33,32 +33,7 @@ public class Config : Object {
     public Gee.ArrayList<Backend> backends = new Gee.ArrayList<Backend> ();
 
     public static Config create_default () {
-        var config = new Config ();
-
-        var swaybg = new Backend ();
-        swaybg.id = "swaybg";
-        swaybg.name = "swaybg";
-        swaybg.command = "swaybg -o {output} -i {path}";
-        swaybg.mode = BackendMode.PERSISTENT;
-        config.backends.add (swaybg);
-
-        var daemon = new Backend ();
-        daemon.id = "wallpaper-daemon";
-        daemon.name = "wallpaper daemon";
-        daemon.command = "wallpaper set {path} {output}";
-        daemon.mode = BackendMode.ONESHOT;
-        config.backends.add (daemon);
-
-        var zpaper = new Backend ();
-        zpaper.id = "zpaper";
-        zpaper.name = "zpaper";
-        zpaper.command = "zpaper -o {output} -i {path}";
-        zpaper.mode = BackendMode.PERSISTENT;
-        config.backends.add (zpaper);
-
-        config.set_backend_for_kind (KIND_STATIC, daemon.id);
-        config.set_backend_for_kind (KIND_VIDEO, daemon.id);
-        return config;
+        return new Config ();
     }
 
     public Backend? find_backend (string? id) {

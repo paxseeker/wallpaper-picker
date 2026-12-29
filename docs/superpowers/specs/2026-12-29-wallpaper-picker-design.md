@@ -60,7 +60,7 @@ wallpaper-picker/
 
 ### 3.1 配置文件
 
-路径：`~/.config/wallpaper-picker/config.json`，格式：
+路径：`~/.config/wallpaper-picker/config.json`，示例（手动添加后端并绑定后的状态；首次启动为空配置）：
 
 ```json
 {
@@ -92,11 +92,7 @@ wallpaper-picker/
   - 读取到指向已不存在后端的 ID 时，该绑定归一化为未绑定，不视为配置损坏
   - `backend_bindings` 不是对象，或值不是字符串/`null` 时视为配置损坏
   - 旧配置迁移：若只有 `active_backend`，且为非空字符串并在已解析后端中存在，则静态和视频都绑定到它；为 `null`、空字符串或后端不存在时两类都未绑定；同时存在 `backend_bindings` 与 `active_backend` 时优先使用 `backend_bindings`
-- 首次启动（无配置文件）预置 3 个后端：
-  - `swaybg` → `swaybg -o {output} -i {path}`（常驻）
-  - `wallpaper daemon` → `wallpaper set {path} {output}`（执行一次）
-  - `zpaper` → `zpaper -o {output} -i {path}`（常驻）
-  - 默认静态和视频都绑定 `wallpaper daemon`（`backend_bindings.static = backend_bindings.video = "wallpaper-daemon"`），`static_directories` 与 `video_directories` 均为空，`selected_output` 为 `"all"`；若配置中后端列表不含该 ID，则加载后归一化为未绑定
+- 首次启动（无配置文件）不预置任何后端：`backends` 与 `backend_bindings` 均为空，静态和视频都未绑定，`static_directories` 与 `video_directories` 均为空，`selected_output` 为 `"all"`；用户需在设置中自行添加后端并绑定到对应类型
 - 后端 `id` 创建时生成唯一字符串（如 `GLib.Uuid.string_random()`），编辑不改变 `id`，绑定关系按 `id` 保持
 - 删除后端时，清除所有引用该后端 ID 的类型绑定，对应类型变为未绑定，不回退到其他后端；添加后端不会自动绑定任何类型
 - 保存：写入同目录临时文件后 rename 原子替换，自动创建父目录；配置改动即时保存
@@ -306,7 +302,7 @@ wallpaper-picker/
   - `{path}` 替换为含空格、引号、`$`、中文的路径时保持字面值
   - `{output}` 替换与 `has_output` 判断
 - `ConfigStore`
-  - 首次启动的默认值与预置后端；两组目录默认为空；静态与视频默认都绑定 `wallpaper daemon`
+  - 首次启动的默认值：无预置后端、无类型绑定、两组目录为空、`selected_output` 为 `"all"`；默认配置序列化/解析往返后仍为空
   - JSON 往返一致（含 `static_directories` 与 `video_directories` 各自独立）
   - 损坏 JSON 回退默认配置
   - 原子保存生成目标文件
@@ -351,7 +347,7 @@ meson test -C build
 ## 11. 验收标准
 
 - 静态壁纸目录、视频壁纸目录可分别添加/删除，主界面两个标签页分别以缩略图墙展示对应类型的壁纸
-- 能配置、编辑、删除多个后端；静态壁纸和视频壁纸各自绑定一个后端（允许未绑定、允许共用同一后端），模板校验正确执行
+- 首次启动不预置任何后端，由用户自行添加并绑定；能配置、编辑、删除多个后端；静态壁纸和视频壁纸各自绑定一个后端（允许未绑定、允许共用同一后端），模板校验正确执行
 - 应用时按壁纸类型取对应绑定后端；未绑定类型给出带类型的 toast 且不执行；删除后端清除相关绑定；旧配置 `active_backend` 自动迁移为两类绑定
 - 支持“执行一次”和“常驻进程”两种后端；切壁纸或切后端时旧常驻进程被正确替换
 - 主窗口可选择“全部显示器”或单个输出，按 4.2 规则生效

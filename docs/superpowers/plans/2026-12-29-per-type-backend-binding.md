@@ -1,5 +1,7 @@
 # Per-Type Backend Binding Implementation Plan
 
+> **后续变更（用户要求）：** 首次启动不再预置任何后端，`Config.create_default()` 返回空后端、无绑定配置；下文涉及预置三种后端及 `wallpaper-daemon` 默认绑定的测试/实现描述已作废，当前行为以主设计文档与 `README.md` 为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace the single global `active_backend` with per-wallpaper-type backend bindings (`static` / `video`), selectable in settings and used by the apply flow.
