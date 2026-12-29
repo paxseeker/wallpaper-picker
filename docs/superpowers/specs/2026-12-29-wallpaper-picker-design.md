@@ -1,0 +1,328 @@
+# Wallpaper Picker 设计文档
+
+- 日期：2026-12-29
+- 状态：已确认，待实现
+- 项目目录：`~/Project/Vala/wallpaper-picker`
+- 应用 ID：`com.paxseeker.WallpaperPicker`
+- 可执行文件名：`wallpaper-picker`
+
+## 1. 目标与范围
+
+一个在 NixOS + niri（Wayland）上使用的图形化壁纸选择器。它自己不渲染壁纸，只负责：
+
+- 维护一个或多个本地壁纸目录，递归扫描图片和视频，以缩略图墙展示
+- 选择目标显示器，点击缩略图后立即应用，窗口保持打开以便连续切换
+- 把壁纸路径通过命令模板交给用户自定义的后端程序执行（如 `swaybg`、`wallpaper`、`zpaper`）
+- 支持多个后端，每个后端有名称、命令模板、类型（执行一次 / 常驻进程）
+
+不在本次范围内：在线壁纸下载、幻灯片轮播、收藏/搜索/筛选、图片编辑、托盘常驻、layer-shell 嵌入、合成器专用 IPC、Windows/macOS 支持。
+
+## 2. 技术栈与项目结构
+
+- 语言与库：Vala 0.56、GTK4、libadwaita、json-glib
+- 构建：meson + ninja
+- 视频缩略图：运行时调用 `ffmpeg`（本机已有）
+- 显示器枚举：GDK（`Gdk.Display.get_monitors()` + `Gdk.Monitor.get_connector()`），不调用 niri IPC
+- `shell.nix` 参照 niri-widgets，提供：`vala`、`gtk4`、`libadwaita`、`json-glib`、`meson`、`ninja`、`pkg-config`、`ffmpeg`
+
+目录结构：
+
+```
+wallpaper-picker/
+├── meson.build
+├── shell.nix
+├── src/
+│   ├── main.vala
+│   ├── config/
+│   │   ├── Config.vala          # 配置模型：目录、后端、当前后端、选中显示器
+│   │   └── ConfigStore.vala     # JSON 读写、默认值、原子保存
+│   ├── library/
+│   │   ├── WallpaperItem.vala   # 壁纸条目（路径、类型、显示名）
+│   │   ├── LibraryScanner.vala  # 递归扫描与扩展名过滤
+│   │   └── ThumbnailCache.vala  # 缓存键、图片/视频缩略图生成
+│   ├── backend/
+│   │   ├── CommandTemplate.vala # 命令模板解析、校验、占位符替换
+│   │   ├── Outputs.vala         # GDK 显示器枚举
+│   │   └── BackendRunner.vala   # 命令调用、常驻进程管理、state.json
+│   └── ui/
+│       ├── AppWindow.vala       # 主窗口
+│       ├── WallpaperTile.vala   # 缩略图瓷砖
+│       ├── SettingsDialog.vala  # 设置对话框
+│       └── BackendEditorDialog.vala # 后端编辑对话框
+└── tests/                       # GLib.Test 单元测试
+```
+
+分层规则：`ui/` 不直接拼命令、不直接读写文件/进程，只通过 `config/`、`library/`、`backend/` 暴露的接口工作，便于单元测试。
+
+## 3. 数据与持久化
+
+### 3.1 配置文件
+
+路径：`~/.config/wallpaper-picker/config.json`，格式：
+
+```json
+{
+  "directories": ["/home/paxseeker/Pictures/wallpapers"],
+  "selected_output": "all",
+  "active_backend": "wallpaper-daemon",
+  "backends": [
+    {
+      "id": "wallpaper-daemon",
+      "name": "wallpaper daemon",
+      "command": "wallpaper set {path} {output}",
+      "mode": "oneshot"
+    }
+  ]
+}
+```
+
+规则：
+
+- `backends[].mode` 取值：`oneshot`（执行一次）或 `persistent`（常驻进程）
+- `selected_output`：`"all"` 或输出连接器名（如 `"DP-1"`）；启动或刷新时若该输出不存在则回退为 `"all"` 并保存
+- 首次启动（无配置文件）预置 3 个后端：
+  - `swaybg` → `swaybg -o {output} -i {path}`（常驻）
+  - `wallpaper daemon` → `wallpaper set {path} {output}`（执行一次）
+  - `zpaper` → `zpaper -o {output} -i {path}`（常驻）
+  - `active_backend` 默认指向 `wallpaper daemon`，`directories` 为空，`selected_output` 为 `"all"`
+- 后端 `id` 创建时生成唯一字符串（如 `GLib.Uuid.string_random()`），编辑不改变 `id`
+- 删除当前后端时，`active_backend` 指向剩余列表的第一个；删空则为 `null`
+- 保存：写入同目录临时文件后 rename 原子替换，自动创建父目录；配置改动即时保存
+- 配置文件损坏/解析失败：记录日志并向用户显示 toast 提示，内存中使用默认配置；下次保存时原子覆盖损坏文件
+
+### 3.2 常驻进程状态文件
+
+路径：`~/.cache/wallpaper-picker/state.json`，格式：
+
+```json
+{
+  "processes": [
+    {
+      "pid": 1234,
+      "output": "DP-1",
+      "backend_id": "swaybg",
+      "argv": ["swaybg", "-o", "DP-1", "-i", "/path/a.png"]
+    }
+  ]
+}
+```
+
+- 每次启动常驻进程后写入；每次结束时同步更新
+- 关闭选择器窗口时不结束常驻进程，也不删除对应 state 条目（壁纸继续显示）
+- 下次应用前读取 state，逐个校验并终止旧进程（见 4.3）
+
+### 3.3 缩略图缓存
+
+- 位置：`~/.cache/wallpaper-picker/thumbs/<hash>.png`
+- 缓存键：`SHA256(realpath + "|" + mtime + "|" + size + "|" + thumb_width + "|" + thumb_height)`，哈希以十六进制作为文件名
+- 写入方式：临时文件 + rename；生成失败不写缓存
+- 缓存文件缺失或损坏时重新生成
+
+## 4. 后端执行模型
+
+### 4.1 命令模板
+
+- 字段：`name`（非空）、`command`（模板字符串）、`mode`（`oneshot` / `persistent`）
+- 占位符：
+  - `{path}`：必填，壁纸文件的绝对路径
+  - `{output}`：可选，目标显示器连接器名
+- 校验规则：`command` 非空；`GLib.Shell.parse_argv(command)` 解析成功；解析后的参数中至少出现一次 `{path}`。不满足时编辑对话框显示错误且不能保存
+- 解析顺序：先用 `GLib.Shell.parse_argv` 把**模板**拆成 argv（支持引号），再在每个参数中把 `{path}` / `{output}` 字面替换为原始字符串。替换不经过 shell，不追加额外引号，因此路径包含空格、引号、`$` 或非 ASCII 字符都安全
+- 不通过 `/bin/sh -c` 执行；需要管道的场景由用户写成 `sh -c "..."` 的形式放进模板（引号由 `parse_argv` 处理）
+- 应用前检查命令中 `{path}`（构建时已保证）和 `{output}` 是否出现；`has_output` 为真表示模板包含 `{output}`
+
+### 4.2 调用次数与 `{output}` 规则
+
+设当前显示器选择为 `S`，当前输出列表为 `O`（见第 5 节）：
+
+| `S` | 模板含 `{output}` | 行为 |
+| --- | --- | --- |
+| 某个具体输出 | 是 | 执行 1 次，`{output}` = 该输出名 |
+| 某个具体输出 | 否 | 不执行，toast 提示“当前后端未使用 {output}，无法指定显示器” |
+| `all` | 是 | 对 `O` 中每个输出各执行 1 次，每次 `{output}` = 对应输出名 |
+| `all` | 否 | 只执行 1 次，由后端自己铺满所有显示器 |
+
+- `O` 为空时不执行，toast 提示“未找到可用显示器”
+
+### 4.3 执行与进程生命周期
+
+统一的应用流程 `apply(path, backend, selected_output)`：
+
+1. 计算本次需要执行的调用列表（argv 列表 + 对应输出名，可能为空或多项）
+2. 结束此前由本程序托管的所有常驻进程（无论是本次运行启动的还是 state.json 中记录的）：
+   - 对每个记录的 pid，读取 `/proc/<pid>/cmdline`，按 NUL 分割后与记录的 `argv` 逐项比较；一致才认为是自己启动的进程，才发送信号
+   - 先 `SIGTERM`，最多等待 2 秒；仍存活则 `SIGKILL`
+   - 进程已不存在或 cmdline 不匹配时不发信号，直接从 state 中移除该条目
+3. 按调用列表启动新命令
+
+`oneshot`（执行一次）：
+
+- 用 `Gio.SubprocessLauncher` 启动（搜索 PATH），捕获 stdout/stderr
+- 逐项依次执行并等待退出，不阻塞 UI 线程（异步）
+- 全部成功：toast “已应用：<后端名>”
+- 任一非零退出：toast 显示输出名、退出码和 stderr 第一行非空内容
+
+`persistent`（常驻进程）：
+
+- 每项各启动一个进程，保存 `Gio.Subprocess` 句柄并把 pid/argv 写入 state.json
+- 启动后立即 toast “已应用：<后端名>”
+- 进程提前退出（不是本程序主动结束的）：从内存与 state 移除，toast “后端已退出（<输出名>）：<stderr 第一行>”
+- 本程序主动结束的进程不触发错误 toast（用标记区分）
+
+其他：
+
+- 命令启动失败（找不到程序、权限不足等）：toast “无法启动后端 <名称>：<错误信息>”
+- 应用后窗口不关闭；不记住上次应用的壁纸（高亮仅保留在本次运行内存中）
+- 退出应用：不结束常驻进程，保留 state.json
+
+## 5. 显示器选择
+
+- 输出列表来自 `Gdk.Display.get_default().get_monitors()`：
+  - 名称取 `Gdk.Monitor.get_connector()`；为空时取 `Gdk.Monitor.get_description()`；仍为空则用 `输出 <序号>`
+  - 去重（连接器名重复时保留第一个），保持 GDK 返回顺序
+- 刷新时机：主窗口映射时、每次打开显示器下拉时
+- 主窗口 HeaderBar 中的 `Gtk.DropDown`：第一项固定为“全部显示器”（值 `all`），其后为各输出名；切换后立即写入 `config.selected_output`
+- 配置里保存的输出名当前不存在时回退到 `all` 并保存
+
+## 6. 扫描与缩略图
+
+### 6.1 扫描
+
+- 支持的扩展名（大小写不敏感）：
+  - 图片：`jpg`、`jpeg`、`png`、`webp`、`bmp`、`gif`
+  - 视频：`mp4`、`webm`、`mkv`、`mov`、`m4v`
+- 对 `config.directories` 中每个目录递归扫描；跳过以 `.` 开头的文件和目录
+- 目录不存在或不可读：跳过，记录到该目录的错误信息（设置里对应行显示副标题警告）
+- 以规范化路径（realpath）去重；排序规则：文件名（大小写不敏感）升序，同名按完整路径升序
+- 扫描在后台线程执行；完成后通过主循环回到 UI 更新列表；每次重扫递增代数（generation），旧代数的结果丢弃
+- 目录增删后自动触发重扫
+
+### 6.2 缩略图生成
+
+- 尺寸：256×144（16:9）
+- 线程模型：后台 `GLib.ThreadPool`，最大并发 2；结果通过 `GLib.Idle.add` 交回 UI；每条壁纸只入队一次
+- 图片：用 GdkPixbuf 按保持宽高比缩放再居中裁剪到 256×144（cover），写入 PNG 缓存
+- 视频：调用 `ffmpeg -v error -ss 1 -i <path> -frames:v 1 -vf "scale=256:144:force_original_aspect_ratio=increase,crop=256:144" -y <tmp.png>`；失败或无输出时用 `-ss 0` 重试一次；仍失败则不写缓存，UI 显示占位图标
+- `ffmpeg` 不在 PATH 时视频条目直接显示占位图标（tooltip 说明“无法生成视频缩略图”）
+- 缩略图生成失败不影响其他条目，也不影响点击应用
+
+## 7. 界面与交互
+
+### 7.1 主窗口（`AppWindow`）
+
+- `Adw.ApplicationWindow`，默认 1100×750，最小 640×420
+- `Adw.HeaderBar`：
+  - 左侧：`添加目录` 图标按钮（打开文件夹选择器）、显示器 `Gtk.DropDown`
+  - 标题：`Adw.WindowTitle`，title “壁纸”，subtitle “后端：<当前后端名>”（无后端时“未选择后端”）；扫描/加载时显示 `Adw.Spinner`
+  - 右侧：设置图标按钮（打开设置对话框）
+- 内容：`Gtk.ScrolledWindow` → `Gtk.FlowBox`（`homogeneous`、`selection-mode = NONE`、自动换行、间距 12、外边距 16）
+- 空态（`Adw.StatusPage`）：
+  - 未配置目录：标题“还没有壁纸目录”，按钮“添加壁纸目录”
+  - 已配置目录但未扫到文件：标题“目录里没有找到图片或视频”，按钮“打开设置”
+  - 有文件但没有任何后端：正常显示缩略图墙，点击时 toast “请先在设置中添加后端”
+
+### 7.2 缩略图瓷砖（`WallpaperTile`）
+
+- 结构：固定 16:9 的 `Gtk.Picture`（缩略图加载前显示占位图标）+ 下方一行省略文件名
+- 视频条目在缩略图右下角叠加播放角标；tooltip 显示完整路径
+- 点击：按当前后端与显示器选择执行应用流程
+- 当前高亮：最近一次成功应用流程所针对的壁纸路径对应瓷砖加 `.current` 样式类（仅内存记录）
+
+### 7.3 设置对话框（`SettingsDialog`）
+
+`Adw.PreferencesDialog`，标题“设置”，包含两组：
+
+- **壁纸目录**
+  - 每行：路径（`Adw.ActionRow`），目录无效时副标题显示“目录不存在或不可读”，右侧删除按钮
+  - 末行：“添加目录”，点击打开 `Gtk.FileDialog` 选择文件夹，确认后追加到配置并重扫
+- **后端**
+  - 每行：名称 + 类型徽标（“执行一次” / “常驻进程”）为标题，命令模板为副标题；前缀为单选按钮用于设为当前后端；右侧编辑、删除按钮
+  - 末行：“添加后端”，打开 `BackendEditorDialog`
+  - 删除当前后端后按 3.1 规则回退；列表为空时显示说明文字提示添加
+
+任何改动立即写配置；目录改动触发重扫；后端改动刷新主窗口 subtitle。
+
+### 7.4 后端编辑对话框（`BackendEditorDialog`）
+
+`Adw.Dialog`，字段：
+
+- 名称（`Adw.EntryRow`，必填）
+- 命令模板（`Adw.EntryRow`，必填），下方说明文字：“使用 {path} 表示壁纸路径（必填）；可选 {output} 表示显示器，例如 swaybg -o {output} -i {path}”
+- 类型（`Adw.ComboRow` 或 `Adw.SwitchRow`：“执行一次” / “常驻进程”）
+- 校验错误在对话框内就地显示（名称空、命令空、解析失败、缺少 `{path}`）
+- 保存按钮在校验通过前不可用；保存后立即写配置
+
+### 7.5 应用流程反馈
+
+- 应用成功：toast “已应用：<后端名>”
+- 各类错误统一用 `Adw.Toast` 显示，窗口保持打开
+
+## 8. 错误处理汇总
+
+| 场景 | 处理 |
+| --- | --- |
+| 配置文件损坏 | 日志 + toast，使用默认配置；下次保存覆盖 |
+| state.json 损坏 | 忽略内容，视为空列表并覆盖 |
+| 目录不存在/无权限 | 跳过扫描，设置行显示警告 |
+| 缩略图生成失败 | 占位图标，不写缓存 |
+| 缺少 `ffmpeg` | 视频条目显示占位图标与说明 |
+| 模板校验失败 | 编辑对话框内错误提示，禁止保存 |
+| 后端程序找不到/无法启动 | toast 显示错误信息 |
+| 执行一次后端非零退出 | toast 显示退出码与 stderr 首行 |
+| 常驻进程意外退出 | toast 提示，移除状态 |
+| 旧常驻进程无法终止 | 忽略（不存在）或继续后续步骤；不误杀 cmdline 不匹配的进程 |
+| 指定显示器但模板无 `{output}` | 不执行，toast 提示 |
+| 无可用显示器 | 不执行，toast 提示 |
+| 未选择后端 | 不执行，toast 提示去设置添加 |
+
+## 9. 测试
+
+### 9.1 单元测试（`meson test`，GLib.Test）
+
+- `CommandTemplate`
+  - 带引号的模板解析
+  - 缺少 `{path}` 校验失败；引号不配对解析失败
+  - `{path}` 替换为含空格、引号、`$`、中文的路径时保持字面值
+  - `{output}` 替换与 `has_output` 判断
+- `ConfigStore`
+  - 首次启动的默认值与预置后端
+  - JSON 往返一致
+  - 损坏 JSON 回退默认配置
+  - 原子保存生成目标文件
+  - 删除当前后端后的 `active_backend` 回退
+- `LibraryScanner`
+  - 扩展名大小写不敏感；隐藏文件/目录跳过；未知扩展名跳过；递归扫描；realpath 去重
+- `ThumbnailCache`
+  - 缓存键随路径/mtime/size/尺寸变化
+- 状态与进程校验辅助函数
+  - state 序列化往返；cmdline 比较（一致/不一致/空）
+
+### 9.2 手动验证（niri 下）
+
+- 添加包含图片和视频（`~/Pictures/wallpapers` 有 jpg/png/webm）的目录，缩略图全部出现，视频有画面和角标；第二次打开直接命中缓存
+- 只用一块屏、全部显示器分别应用 `wallpaper set`（执行一次）与 `swaybg`（常驻）
+- 常驻后端切换到其他后端后旧进程被结束（`pgrep` 验证）
+- 关闭并重开选择器，再应用时旧的常驻进程按 state.json 被接管并结束，不出现重复进程
+- 非法命令、缺失程序、无 `{output}` 模板选单屏、删除全部后端等场景的 toast 与提示正确
+- 关闭主窗口后常驻后端壁纸仍显示
+
+## 10. 构建与运行
+
+```bash
+cd ~/Project/Vala/wallpaper-picker
+nix-shell            # 或 nix develop（若提供 flake）
+meson setup build
+ninja -C build
+meson test -C build
+./build/wallpaper-picker
+```
+
+## 11. 验收标准
+
+- 能配置多个壁纸目录并以缩略图墙展示图片与视频
+- 能配置、编辑、删除、切换多个后端；模板校验正确执行
+- 支持“执行一次”和“常驻进程”两种后端；切壁纸或切后端时旧常驻进程被正确替换
+- 主窗口可选择“全部显示器”或单个输出，按 4.2 规则生效
+- 关闭再打开后仍能沿用 state.json 正确管理旧常驻进程
+- 失败场景均有 toast 提示且应用不崩溃
+- 单元测试全部通过
