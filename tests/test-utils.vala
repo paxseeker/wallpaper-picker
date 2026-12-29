@@ -9,6 +9,10 @@ public string make_temp_dir () {
 }
 
 public void write_file (string path, string content) {
+    string dir = Path.get_dirname (path);
+    if (dir != "" && dir != ".") {
+        DirUtils.create_with_parents (dir, 0755);
+    }
     try {
         FileUtils.set_contents (path, content);
     } catch (FileError e) {
