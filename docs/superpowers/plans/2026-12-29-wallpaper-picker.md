@@ -14,7 +14,7 @@
 
 - Project root: `~/Project/Vala/wallpaper-picker` (git repo already initialized; docs committed).
 - Application ID `com.paxseeker.WallpaperPicker`; binary name `wallpaper-picker`.
-- All build/test commands run inside the flake dev shell: `nix develop -c meson setup build`, `nix develop -c ninja -C build`, `nix develop -c meson test -C build`.
+- All build/test commands run inside the dev shell. Per user instruction, development uses `nix-shell` (`shell.nix`) instead of `nix develop` because of flake network issues: `nix-shell --run 'meson setup build'`, `nix-shell --run 'ninja -C build'`, `nix-shell --run 'meson test -C build'`. `flake.nix` is kept for packaging. If the host environment injects an incompatible `LD_LIBRARY_PATH`, prefix commands with `unset LD_LIBRARY_PATH;`.
 - Config path `~/.config/wallpaper-picker/config.json`; thumbnail cache `~/.cache/wallpaper-picker/thumbs/`; state `~/.cache/wallpaper-picker/state.json` (use `GLib.Environment.get_user_config_dir()` / `get_user_cache_dir()`).
 - Config JSON keys: `static_directories`, `video_directories`, `selected_output`, `active_backend`, `backends` (`id`, `name`, `command`, `mode` = `oneshot`|`persistent`).
 - First-run presets: `swaybg` → `swaybg -o {output} -i {path}` (persistent); `wallpaper daemon` → `wallpaper set {path} {output}` (oneshot, default active); `zpaper` → `zpaper -o {output} -i {path}` (persistent).
@@ -658,11 +658,11 @@ git add -A && git commit -m "feat: add thumbnail wall, output selector and apply
 - [ ] **Step 1: Verify flake package builds**
 
 Run: `nix build .#` (or `nix build .#default`)
-Expected: `result/bin/wallpaper-picker` exists. Solve Nix build issues within the existing derivation (inputs already listed in Task 1); tests run via `nix develop`, not in the sandboxed build.
+Expected: `result/bin/wallpaper-picker` exists. Solve Nix build issues within the existing derivation (inputs already listed in Task 1); tests run via `nix-shell`, not in the sandboxed build. (Deferred/skipped if offline: user instructed not to run `nix build` due network issues; verify later when network is available.)
 
 - [ ] **Step 2: Write README.md (Chinese, concise)**
 
-Cover: what it does (local static/video thumbnail wall, Vala + GTK4 + libadwaita), requirements (NixOS/niri/Wayland, `ffmpeg` for video thumbnails), development (`nix develop`, meson/ninja/test commands), usage (tabs, add dirs, output selector, click to apply, settings, backend editor), config/state/cache file paths, backend command template docs (`{path}` required, `{output}` optional, no shell, per-output rules table, presets), persistent process behavior (killed before next apply, kept on app exit, state.json verified via `/proc/<pid>/cmdline`), limitations (only static/video categories; custom categories/scripts are future work per spec §12), manual acceptance checklist.
+Cover: what it does (local static/video thumbnail wall, Vala + GTK4 + libadwaita), requirements (NixOS/niri/Wayland, `ffmpeg` for video thumbnails), development (`nix-shell`, meson/ninja/test commands, GSettings schema shellHook and `unset LD_LIBRARY_PATH` note), usage (tabs, add dirs, output selector, click to apply, settings, backend editor), config/state/cache file paths, backend command template docs (`{path}` required, `{output}` optional, no shell, per-output rules table, presets), persistent process behavior (killed before next apply, kept on app exit, state.json verified via `/proc/<pid>/cmdline`), limitations (only static/video categories; custom categories/scripts are future work per spec §12), manual acceptance checklist.
 
 - [ ] **Step 3: Final regression run**
 

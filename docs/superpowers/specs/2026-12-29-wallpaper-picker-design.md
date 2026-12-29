@@ -319,12 +319,14 @@ wallpaper-picker/
 
 ```bash
 cd ~/Project/Vala/wallpaper-picker
-nix develop
+nix-shell
 meson setup build
 ninja -C build
 meson test -C build
 ./build/wallpaper-picker
 ```
+
+当前开发优先使用 `shell.nix`（`nix-shell`），避免 `nix develop` 的网络问题；`flake.nix` 仍保留用于打包。`shell.nix` 的 `shellHook` 会把 `GSETTINGS_SCHEMAS_PATH` 加入 `XDG_DATA_DIRS`，供 GTK 文件选择对话框使用。若外层环境注入了不兼容的 `LD_LIBRARY_PATH`，进入 shell 后先 `unset LD_LIBRARY_PATH`。
 
 ## 11. 验收标准
 

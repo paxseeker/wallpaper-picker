@@ -59,6 +59,11 @@
             libgee
             ffmpeg
           ];
+
+          shellHook = ''
+            # Make GTK's client-side file chooser schema available in the dev shell.
+            export XDG_DATA_DIRS="${pkgs.gtk4}/share/gsettings-schemas/gtk4-${pkgs.gtk4.version}:''${XDG_DATA_DIRS:-}"
+          '';
         };
       });
     };
