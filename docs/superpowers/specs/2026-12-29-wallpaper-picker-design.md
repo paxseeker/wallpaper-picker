@@ -23,14 +23,15 @@
 - 构建：meson + ninja
 - 视频缩略图：运行时调用 `ffmpeg`（本机已有）
 - 显示器枚举：GDK（`Gdk.Display.get_monitors()` + `Gdk.Monitor.get_connector()`），不调用 niri IPC
-- `shell.nix` 参照 niri-widgets，提供：`vala`、`gtk4`、`libadwaita`、`json-glib`、`meson`、`ninja`、`pkg-config`、`ffmpeg`
+- 用 Nix flake 管理开发环境与打包：输入 `github:NixOS/nixpkgs/nixos-26.05`，`devShells.default` 提供 `vala`、`gtk4`、`libadwaita`、`json-glib`、`meson`、`ninja`、`pkg-config`、`ffmpeg`；`packages.default` 提供 `wallpaper-picker` 安装包；提交 `flake.lock`
 
 目录结构：
 
 ```
 wallpaper-picker/
 ├── meson.build
-├── shell.nix
+├── flake.nix
+├── flake.lock
 ├── src/
 │   ├── main.vala
 │   ├── config/
@@ -310,7 +311,7 @@ wallpaper-picker/
 
 ```bash
 cd ~/Project/Vala/wallpaper-picker
-nix-shell            # 或 nix develop（若提供 flake）
+nix develop
 meson setup build
 ninja -C build
 meson test -C build
