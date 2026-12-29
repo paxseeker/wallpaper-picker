@@ -29,7 +29,7 @@ public class Config : Object {
     public Gee.ArrayList<string> static_directories = new Gee.ArrayList<string> ();
     public Gee.ArrayList<string> video_directories = new Gee.ArrayList<string> ();
     public string selected_output = "all";
-    public string? active_backend = null;
+    public Gee.HashMap<string, string> backend_bindings = new Gee.HashMap<string, string> ();
     public Gee.ArrayList<Backend> backends = new Gee.ArrayList<Backend> ();
 
     public static Config create_default () {
@@ -56,7 +56,8 @@ public class Config : Object {
         zpaper.mode = BackendMode.PERSISTENT;
         config.backends.add (zpaper);
 
-        config.active_backend = daemon.id;
+        config.set_backend_for_kind (KIND_STATIC, daemon.id);
+        config.set_backend_for_kind (KIND_VIDEO, daemon.id);
         return config;
     }
 
@@ -72,8 +73,22 @@ public class Config : Object {
         return null;
     }
 
-    public Backend? get_active_backend () {
-        return find_backend (active_backend);
+    public Backend? get_backend_for_kind (string kind) {
+        string? backend_id = backend_bindings.get (kind);
+        if (backend_id == null || backend_id == "") {
+            return null;
+        }
+        return find_backend (backend_id);
+    }
+
+    public void set_backend_for_kind (string kind, string? backend_id) {
+        if (backend_id == null || backend_id == "") {
+            backend_bindings.unset (kind);
+            return;
+        }
+        if (find_backend (backend_id) != null) {
+            backend_bindings.set (kind, backend_id);
+        }
     }
 
     public void add_backend (Backend backend) {
@@ -91,16 +106,16 @@ public class Config : Object {
         if (index < 0) {
             return;
         }
-        bool was_active = active_backend == id;
         backends.remove_at (index);
-        if (was_active) {
-            active_backend = backends.size > 0 ? backends.get (0).id : null;
-        }
-    }
 
-    public void set_active_backend (string id) {
-        if (find_backend (id) != null) {
-            active_backend = id;
+        var kinds = new Gee.ArrayList<string> ();
+        foreach (var entry in backend_bindings.entries) {
+            if (entry.value == id) {
+                kinds.add (entry.key);
+            }
+        }
+        foreach (var kind in kinds) {
+            backend_bindings.unset (kind);
         }
     }
 }

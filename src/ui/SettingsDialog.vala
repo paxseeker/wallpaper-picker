@@ -7,7 +7,9 @@ public class SettingsDialog : Adw.PreferencesDialog {
     private ConfigStore store;
     private Adw.PreferencesGroup static_group;
     private Adw.PreferencesGroup video_group;
+    private Adw.PreferencesGroup bindings_group;
     private Adw.PreferencesGroup backend_group;
+    private bool updating_bindings = false;
 
     public SettingsDialog (Config config, ConfigStore store) {
         this.config = config;
@@ -20,16 +22,20 @@ public class SettingsDialog : Adw.PreferencesDialog {
         static_group.set_title ("静态壁纸目录");
         video_group = new Adw.PreferencesGroup ();
         video_group.set_title ("视频壁纸目录");
+        bindings_group = new Adw.PreferencesGroup ();
+        bindings_group.set_title ("类型绑定");
         backend_group = new Adw.PreferencesGroup ();
         backend_group.set_title ("后端");
 
         page.add (static_group);
         page.add (video_group);
+        page.add (bindings_group);
         page.add (backend_group);
         this.add (page);
 
         rebuild_static_group ();
         rebuild_video_group ();
+        rebuild_bindings_group ();
         rebuild_backend_group ();
     }
 
@@ -147,11 +153,64 @@ public class SettingsDialog : Adw.PreferencesDialog {
         });
     }
 
+    private void rebuild_bindings_group () {
+        clear_group (bindings_group);
+        updating_bindings = true;
+        add_binding_row (KIND_STATIC, "静态壁纸后端");
+        add_binding_row (KIND_VIDEO, "视频壁纸后端");
+        updating_bindings = false;
+    }
+
+    private void add_binding_row (string kind, string title) {
+        var names = new Gee.ArrayList<string> ();
+        names.add ("未绑定");
+        foreach (var backend in config.backends) {
+            names.add (backend.name);
+        }
+
+        string[] model_items = new string[names.size];
+        for (int i = 0; i < names.size; i++) {
+            model_items[i] = names.get (i);
+        }
+
+        var row = new Adw.ComboRow ();
+        row.set_title (title);
+        row.set_model (new Gtk.StringList (model_items));
+
+        uint selected = 0;
+        var bound = config.get_backend_for_kind (kind);
+        if (bound != null) {
+            for (int i = 0; i < config.backends.size; i++) {
+                if (config.backends.get (i).id == bound.id) {
+                    selected = (uint) (i + 1);
+                    break;
+                }
+            }
+        }
+        row.set_selected (selected);
+
+        row.notify["selected"].connect (() => {
+            if (updating_bindings) {
+                return;
+            }
+            uint index = row.get_selected ();
+            if (index == 0 || index > config.backends.size) {
+                config.set_backend_for_kind (kind, null);
+            } else {
+                config.set_backend_for_kind (kind, config.backends.get ((int) index - 1).id);
+            }
+            persist ();
+            changed (false);
+        });
+
+        bindings_group.add (row);
+    }
+
     private void rebuild_backend_group () {
         clear_group (backend_group);
         backend_group.set_description (config.backends.size == 0
             ? "还没有后端，点击下方添加"
-            : "选中的是当前应用壁纸的后端");
+            : "管理可用于应用壁纸的后端命令");
 
         foreach (var backend in config.backends) {
             backend_group.add (create_backend_row (backend));
@@ -165,11 +224,9 @@ public class SettingsDialog : Adw.PreferencesDialog {
             var editor = new BackendEditorDialog (null);
             editor.saved.connect ((created) => {
                 config.add_backend (created);
-                if (config.active_backend == null) {
-                    config.active_backend = created.id;
-                }
                 persist ();
                 rebuild_backend_group ();
+                rebuild_bindings_group ();
                 changed (false);
             });
             editor.present (this);
@@ -183,22 +240,6 @@ public class SettingsDialog : Adw.PreferencesDialog {
         row.set_title (current.name);
         row.set_subtitle (current.command);
         row.set_subtitle_lines (1);
-
-        var check = new Gtk.CheckButton ();
-        check.set_active (config.active_backend == backend_id);
-        check.set_valign (Gtk.Align.CENTER);
-        check.set_tooltip_text ("设为当前后端");
-        check.toggled.connect (() => {
-            if (check.get_active ()) {
-                config.set_active_backend (backend_id);
-                persist ();
-                rebuild_backend_group ();
-                changed (false);
-            } else {
-                rebuild_backend_group ();
-            }
-        });
-        row.add_prefix (check);
 
         var badge = new Gtk.Label (current.mode == BackendMode.PERSISTENT
             ? "常驻进程" : "执行一次");
@@ -219,6 +260,7 @@ public class SettingsDialog : Adw.PreferencesDialog {
                 current.mode = edited.mode;
                 persist ();
                 rebuild_backend_group ();
+                rebuild_bindings_group ();
                 changed (false);
             });
             editor.present (this);
@@ -233,6 +275,7 @@ public class SettingsDialog : Adw.PreferencesDialog {
             config.remove_backend (backend_id);
             persist ();
             rebuild_backend_group ();
+            rebuild_bindings_group ();
             changed (false);
         });
         row.add_suffix (delete_button);

@@ -144,6 +144,10 @@ public class AppWindow : Adw.ApplicationWindow {
             "还没有视频壁纸目录", "添加视频壁纸目录",
             "视频壁纸目录里没有找到视频");
 
+        view_stack.notify["visible-child-name"].connect (() => {
+            update_backend_label ();
+        });
+
         toast_overlay.set_child (toolbar_view);
         set_content (toast_overlay);
     }
@@ -242,8 +246,13 @@ public class AppWindow : Adw.ApplicationWindow {
     }
 
     private void update_backend_label () {
-        var backend = config.get_active_backend ();
-        backend_label.set_text (backend != null ? "后端：" + backend.name : "未选择后端");
+        string kind = view_stack.get_visible_child_name () == KIND_VIDEO
+            ? KIND_VIDEO : KIND_STATIC;
+        string prefix = kind == KIND_VIDEO ? "视频后端：" : "静态后端：";
+        var backend = config.get_backend_for_kind (kind);
+        string text = backend != null ? prefix + backend.name : prefix + "未绑定";
+        backend_label.set_text (text);
+        backend_label.set_tooltip_text (text);
     }
 
     private static string[] to_strv (Gee.List<string> items) {
@@ -409,9 +418,10 @@ public class AppWindow : Adw.ApplicationWindow {
     }
 
     private void apply_item (WallpaperItem item) {
-        var backend = config.get_active_backend ();
+        var backend = config.get_backend_for_kind (item.kind);
         if (backend == null) {
-            show_toast ("请先在设置中添加后端");
+            string type_name = item.kind == KIND_VIDEO ? "视频壁纸" : "静态壁纸";
+            show_toast ("请先在设置中为" + type_name + "选择后端");
             return;
         }
         pending_path = item.path;

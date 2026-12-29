@@ -78,12 +78,20 @@ public class ConfigStore : Object {
         builder.set_member_name ("selected_output");
         builder.add_string_value (config.selected_output);
 
-        builder.set_member_name ("active_backend");
-        if (config.active_backend != null) {
-            builder.add_string_value (config.active_backend);
-        } else {
-            builder.add_null_value ();
+        builder.set_member_name ("backend_bindings");
+        builder.begin_object ();
+        var binding_kinds = new Gee.ArrayList<string> ();
+        foreach (var entry in config.backend_bindings.entries) {
+            if (entry.value != null && entry.value != "") {
+                binding_kinds.add (entry.key);
+            }
         }
+        binding_kinds.sort ((a, b) => strcmp (a, b));
+        foreach (var kind in binding_kinds) {
+            builder.set_member_name (kind);
+            builder.add_string_value (config.backend_bindings.get (kind));
+        }
+        builder.end_object ();
 
         builder.set_member_name ("backends");
         builder.begin_array ();
@@ -175,26 +183,68 @@ public class ConfigStore : Object {
             config.backends = backends;
         }
 
-        if (obj.has_member ("active_backend")) {
+        if (obj.has_member ("backend_bindings")) {
+            var node = obj.get_member ("backend_bindings");
+            if (node == null || node.get_node_type () != Json.NodeType.OBJECT) {
+                return null;
+            }
+            var bindings_obj = node.get_object ();
+            if (bindings_obj == null) {
+                return null;
+            }
+            config.backend_bindings.clear ();
+            foreach (var kind in bindings_obj.get_members ()) {
+                var member = bindings_obj.get_member (kind);
+                if (member == null) {
+                    return null;
+                }
+                var member_type = member.get_node_type ();
+                if (member_type == Json.NodeType.NULL) {
+                    continue;
+                }
+                if (member_type != Json.NodeType.VALUE
+                    || member.get_value_type () != typeof (string)) {
+                    return null;
+                }
+                var value = member.get_string ();
+                if (value == null) {
+                    return null;
+                }
+                if (value != "") {
+                    config.backend_bindings.set (kind, value);
+                }
+            }
+        } else if (obj.has_member ("active_backend")) {
             var node = obj.get_member ("active_backend");
             if (node == null) {
                 return null;
             }
+            string? active = null;
             var node_type = node.get_node_type ();
             if (node_type == Json.NodeType.NULL) {
-                config.active_backend = null;
+                active = null;
             } else if (node_type == Json.NodeType.VALUE
                        && node.get_value_type () == typeof (string)) {
                 var value = node.get_string ();
-                config.active_backend = (value == null || value == "") ? null : value;
+                active = (value == null || value == "") ? null : value;
             } else {
                 return null;
             }
+            config.backend_bindings.clear ();
+            if (active != null && config.find_backend (active) != null) {
+                config.set_backend_for_kind (KIND_STATIC, active);
+                config.set_backend_for_kind (KIND_VIDEO, active);
+            }
         }
 
-        if (config.active_backend != null && config.find_backend (config.active_backend) == null) {
-            config.active_backend = config.backends.size > 0
-                ? config.backends.get (0).id : null;
+        var dangling_kinds = new Gee.ArrayList<string> ();
+        foreach (var entry in config.backend_bindings.entries) {
+            if (config.find_backend (entry.value) == null) {
+                dangling_kinds.add (entry.key);
+            }
+        }
+        foreach (var kind in dangling_kinds) {
+            config.backend_bindings.unset (kind);
         }
 
         return config;
