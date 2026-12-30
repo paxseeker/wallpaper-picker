@@ -172,6 +172,48 @@ public static void add_config_store_tests () {
         assert (ConfigStore.parse ("[]") == null);
     });
 
+    Test.add_func ("/config/lifecycle-fields", () => {
+        var backend = make_test_backend (
+            "zpaper", "zpaper", "zpaper -i {path} -o {output}", BackendMode.ONESHOT);
+        backend.clear_command = "zpaper -i \"\" -o {output}";
+        backend.daemon_command = "zpaper";
+        backend.stop_command = "sh -c \"kill $(cat /tmp/zpaper.pid)\"";
+        var copy = backend.clone ();
+        assert (copy.clear_command == backend.clear_command);
+        assert (copy.daemon_command == backend.daemon_command);
+        assert (copy.stop_command == backend.stop_command);
+
+        var c = Config.create_default ();
+        c.add_backend (backend);
+        c.set_backend_for_kind (KIND_STATIC, "zpaper");
+        var json = ConfigStore.serialize (c);
+        assert (json.contains ("clear_command"));
+        assert (json.contains ("daemon_command"));
+        assert (json.contains ("stop_command"));
+        var parsed = ConfigStore.parse (json);
+        assert (parsed != null && parsed.backends.size == 1);
+        var loaded = parsed.backends.get (0);
+        assert (loaded.clear_command == backend.clear_command);
+        assert (loaded.daemon_command == backend.daemon_command);
+        assert (loaded.stop_command == backend.stop_command);
+
+        var legacy = ConfigStore.parse (
+            "{\"static_directories\":[],\"video_directories\":[],\"backends\":[{\"id\":\"a\",\"name\":\"A\",\"command\":\"cmd {path}\",\"mode\":\"oneshot\"}]}");
+        assert (legacy != null && legacy.backends.size == 1);
+        var old = legacy.backends.get (0);
+        assert (old.clear_command == "" && old.daemon_command == "" && old.stop_command == "");
+
+        var invalid = ConfigStore.parse (
+            "{\"static_directories\":[],\"video_directories\":[],\"backends\":[{\"id\":\"a\",\"name\":\"A\",\"command\":\"cmd {path}\",\"mode\":\"oneshot\",\"clear_command\":1}]}");
+        assert (invalid == null);
+        var invalid2 = ConfigStore.parse (
+            "{\"static_directories\":[],\"video_directories\":[],\"backends\":[{\"id\":\"a\",\"name\":\"A\",\"command\":\"cmd {path}\",\"mode\":\"oneshot\",\"daemon_command\":{}}]}");
+        assert (invalid2 == null);
+        var invalid3 = ConfigStore.parse (
+            "{\"static_directories\":[],\"video_directories\":[],\"backends\":[{\"id\":\"a\",\"name\":\"A\",\"command\":\"cmd {path}\",\"mode\":\"oneshot\",\"stop_command\":[]}]}");
+        assert (invalid3 == null);
+    });
+
     Test.add_func ("/config/store-missing-save-corrupt", () => {
         string dir = make_temp_dir ();
         string path = Path.build_filename (dir, "sub", "config.json");

@@ -34,6 +34,45 @@ public class CommandTemplate : Object {
         return false;
     }
 
+    public static bool validate_clear (string command, out string? error) {
+        error = null;
+        if (command.strip () == "") {
+            return true;
+        }
+        var argv = parse_argv (command);
+        if (argv == null || argv.length == 0) {
+            error = "命令模板引号或转义不完整";
+            return false;
+        }
+        foreach (var token in argv) {
+            if (token.contains (PATH_PLACEHOLDER)) {
+                error = "清理命令不支持 {path}";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static bool validate_no_placeholders (string command, out string? error) {
+        error = null;
+        if (command.strip () == "") {
+            return true;
+        }
+        var argv = parse_argv (command);
+        if (argv == null || argv.length == 0) {
+            error = "命令模板引号或转义不完整";
+            return false;
+        }
+        foreach (var token in argv) {
+            if (token.contains (PATH_PLACEHOLDER)
+                || token.contains (OUTPUT_PLACEHOLDER)) {
+                error = "该命令不支持占位符";
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static bool has_output (string command) {
         var argv = parse_argv (command);
         if (argv == null) {

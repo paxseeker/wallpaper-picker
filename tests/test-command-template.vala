@@ -36,6 +36,31 @@ public static void add_command_template_tests () {
         assert (argv[2] == "echo /a b/c /a b/c eDP-1");
         assert (argv[3] == "/a b/c");
     });
+
+    Test.add_func ("/command-template/optional-validation", () => {
+        string? err;
+        assert (CommandTemplate.validate_clear ("", out err));
+        assert (err == null);
+        assert (CommandTemplate.validate_clear ("   ", out err));
+        assert (CommandTemplate.validate_clear ("wallpaper clear {output}", out err));
+        assert (CommandTemplate.validate_clear ("wallpaper clear --all", out err));
+        assert (!CommandTemplate.validate_clear ("echo {path}", out err));
+        assert (err != null);
+        assert (!CommandTemplate.validate_clear ("sh -c \"unterminated", out err));
+        assert (err != null);
+
+        assert (CommandTemplate.validate_no_placeholders ("", out err));
+        assert (err == null);
+        assert (CommandTemplate.validate_no_placeholders ("zpaper", out err));
+        assert (CommandTemplate.validate_no_placeholders (
+            "sh -c \"kill $(cat /tmp/pid)\"", out err));
+        assert (!CommandTemplate.validate_no_placeholders ("zpaper -o {output}", out err));
+        assert (err != null);
+        assert (!CommandTemplate.validate_no_placeholders ("zpaper {path}", out err));
+        assert (err != null);
+        assert (!CommandTemplate.validate_no_placeholders ("sh -c \"unterminated", out err));
+        assert (err != null);
+    });
 }
 
 }

@@ -10,6 +10,9 @@ public class Backend : Object {
     public string name = "";
     public string command = "";
     public BackendMode mode = BackendMode.ONESHOT;
+    public string clear_command = "";
+    public string daemon_command = "";
+    public string stop_command = "";
 
     public Backend clone () {
         var copy = new Backend ();
@@ -17,6 +20,9 @@ public class Backend : Object {
         copy.name = name;
         copy.command = command;
         copy.mode = mode;
+        copy.clear_command = clear_command;
+        copy.daemon_command = daemon_command;
+        copy.stop_command = stop_command;
         return copy;
     }
 

@@ -105,6 +105,12 @@ public class ConfigStore : Object {
             builder.add_string_value (backend.command);
             builder.set_member_name ("mode");
             builder.add_string_value (backend.mode == BackendMode.PERSISTENT ? "persistent" : "oneshot");
+            builder.set_member_name ("clear_command");
+            builder.add_string_value (backend.clear_command);
+            builder.set_member_name ("daemon_command");
+            builder.add_string_value (backend.daemon_command);
+            builder.set_member_name ("stop_command");
+            builder.add_string_value (backend.stop_command);
             builder.end_object ();
         }
         builder.end_array ();
@@ -317,7 +323,26 @@ public class ConfigStore : Object {
         } else {
             return null;
         }
+
+        if (!read_optional_string (obj, "clear_command", out backend.clear_command)) {
+            return null;
+        }
+        if (!read_optional_string (obj, "daemon_command", out backend.daemon_command)) {
+            return null;
+        }
+        if (!read_optional_string (obj, "stop_command", out backend.stop_command)) {
+            return null;
+        }
         return backend;
+    }
+
+    private static bool read_optional_string (Json.Object obj, string member,
+                                              out string value) {
+        value = "";
+        if (!obj.has_member (member)) {
+            return true;
+        }
+        return read_string (obj, member, out value);
     }
 }
 
