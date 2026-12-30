@@ -8,6 +8,9 @@ public class BackendEditorDialog : Adw.Dialog {
     private Adw.EntryRow name_row;
     private Adw.EntryRow command_row;
     private Adw.ComboRow mode_row;
+    private Adw.EntryRow clear_row;
+    private Adw.EntryRow daemon_row;
+    private Adw.EntryRow stop_row;
     private Gtk.Label error_label;
     private Gtk.Button save_button;
 
@@ -19,8 +22,8 @@ public class BackendEditorDialog : Adw.Dialog {
         }
 
         this.title = is_new ? "添加后端" : "编辑后端";
-        this.set_content_width (560);
-        this.set_content_height (460);
+        this.set_content_width (600);
+        this.set_content_height (640);
 
         var toolbar_view = new Adw.ToolbarView ();
 
@@ -43,7 +46,7 @@ public class BackendEditorDialog : Adw.Dialog {
         var group = new Adw.PreferencesGroup ();
         group.set_title ("后端");
         group.set_description (
-            "使用 {path} 表示壁纸路径（必填）；可选 {output} 表示显示器，例如 swaybg -o {output} -i {path}");
+            "使用 {path} 表示壁纸路径（必填）；可选 {output} 表示显示器，例如 swaybg -o {output} -i {path}。运行方式只描述命令本身是否持续运行，不是指它创建的 daemon 是否常驻。");
 
         name_row = new Adw.EntryRow ();
         name_row.set_title ("名称");
@@ -62,15 +65,51 @@ public class BackendEditorDialog : Adw.Dialog {
         group.add (command_row);
 
         mode_row = new Adw.ComboRow ();
-        mode_row.set_title ("类型");
-        string[] mode_names = {"执行一次", "常驻进程"};
+        mode_row.set_title ("运行方式");
+        string[] mode_names = {"执行后退出", "保持运行"};
         var modes = new Gtk.StringList (mode_names);
         mode_row.set_model (modes);
         mode_row.set_selected (draft.mode == BackendMode.PERSISTENT ? 1 : 0);
         group.add (mode_row);
 
         page.add (group);
-        toolbar_view.set_content (page);
+
+        var lifecycle_group = new Adw.PreferencesGroup ();
+        lifecycle_group.set_title ("生命周期命令（可选）");
+        lifecycle_group.set_description (
+            "清理命令模板在切换到其他后端前执行，只支持 {output}；守护命令和停止命令不支持占位符，留空则不执行。命令按参数解析，不经过 shell。");
+
+        clear_row = new Adw.EntryRow ();
+        clear_row.set_title ("清理命令模板");
+        clear_row.set_text (draft.clear_command);
+        clear_row.changed.connect (() => {
+            validate (true);
+        });
+        lifecycle_group.add (clear_row);
+
+        daemon_row = new Adw.EntryRow ();
+        daemon_row.set_title ("守护命令");
+        daemon_row.set_text (draft.daemon_command);
+        daemon_row.changed.connect (() => {
+            validate (true);
+        });
+        lifecycle_group.add (daemon_row);
+
+        stop_row = new Adw.EntryRow ();
+        stop_row.set_title ("停止命令");
+        stop_row.set_text (draft.stop_command);
+        stop_row.changed.connect (() => {
+            validate (true);
+        });
+        lifecycle_group.add (stop_row);
+
+        page.add (lifecycle_group);
+
+        var scrolled = new Gtk.ScrolledWindow ();
+        scrolled.set_policy (Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC);
+        scrolled.set_vexpand (true);
+        scrolled.set_child (page);
+        toolbar_view.set_content (scrolled);
 
         error_label = new Gtk.Label ("");
         error_label.add_css_class ("error");
@@ -92,8 +131,13 @@ public class BackendEditorDialog : Adw.Dialog {
         string? error = null;
         if (name == "") {
             error = "名称不能为空";
-        } else {
-            CommandTemplate.validate (command, out error);
+        } else if (!CommandTemplate.validate (command, out error)) {
+        } else if (!CommandTemplate.validate_clear (
+                       clear_row.get_text (), out error)) {
+        } else if (!CommandTemplate.validate_no_placeholders (
+                       daemon_row.get_text (), out error)) {
+        } else if (!CommandTemplate.validate_no_placeholders (
+                       stop_row.get_text (), out error)) {
         }
 
         bool valid = error == null || error == "";
@@ -111,7 +155,12 @@ public class BackendEditorDialog : Adw.Dialog {
         string name = name_row.get_text ().strip ();
         string command = command_row.get_text ().strip ();
         string? error;
-        if (name == "" || !CommandTemplate.validate (command, out error)) {
+        if (name == "" || !CommandTemplate.validate (command, out error)
+            || !CommandTemplate.validate_clear (clear_row.get_text (), out error)
+            || !CommandTemplate.validate_no_placeholders (
+                daemon_row.get_text (), out error)
+            || !CommandTemplate.validate_no_placeholders (
+                stop_row.get_text (), out error)) {
             validate (true);
             return;
         }
@@ -119,6 +168,9 @@ public class BackendEditorDialog : Adw.Dialog {
         draft.command = command;
         draft.mode = mode_row.get_selected () == 1
             ? BackendMode.PERSISTENT : BackendMode.ONESHOT;
+        draft.clear_command = clear_row.get_text ().strip ();
+        draft.daemon_command = daemon_row.get_text ().strip ();
+        draft.stop_command = stop_row.get_text ().strip ();
         saved (draft);
         this.close ();
     }

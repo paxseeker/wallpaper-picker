@@ -5,16 +5,34 @@ public class SettingsDialog : Adw.PreferencesDialog {
 
     private Config config;
     private ConfigStore store;
+    private BackendRunner runner;
     private Adw.PreferencesGroup static_group;
     private Adw.PreferencesGroup video_group;
     private Adw.PreferencesGroup bindings_group;
     private Adw.PreferencesGroup backend_group;
+    private Gee.HashMap<string, Gtk.Button> stop_buttons =
+        new Gee.HashMap<string, Gtk.Button> ();
     private bool updating_bindings = false;
 
-    public SettingsDialog (Config config, ConfigStore store) {
+    public SettingsDialog (Config config, ConfigStore store, BackendRunner runner) {
         this.config = config;
         this.store = store;
+        this.runner = runner;
         this.title = "设置";
+
+        runner.stop_completed.connect ((backend_id, success, message) => {
+            var button = stop_buttons.get (backend_id);
+            if (button != null) {
+                button.set_sensitive (true);
+            }
+            string name = backend_id;
+            var backend = find_backend (backend_id);
+            if (backend != null) {
+                name = backend.name;
+            }
+            add_toast (new Adw.Toast (success
+                ? "已停止后端：" + name : message));
+        });
 
         var page = new Adw.PreferencesPage ();
 
@@ -206,8 +224,18 @@ public class SettingsDialog : Adw.PreferencesDialog {
         bindings_group.add (row);
     }
 
+    private Backend? find_backend (string backend_id) {
+        foreach (var backend in config.backends) {
+            if (backend.id == backend_id) {
+                return backend;
+            }
+        }
+        return null;
+    }
+
     private void rebuild_backend_group () {
         clear_group (backend_group);
+        stop_buttons.clear ();
         backend_group.set_description (config.backends.size == 0
             ? "还没有后端，点击下方添加"
             : "管理可用于应用壁纸的后端命令");
@@ -242,11 +270,28 @@ public class SettingsDialog : Adw.PreferencesDialog {
         row.set_subtitle_lines (1);
 
         var badge = new Gtk.Label (current.mode == BackendMode.PERSISTENT
-            ? "常驻进程" : "执行一次");
+            ? "保持运行" : "执行后退出");
         badge.add_css_class ("caption");
         badge.add_css_class ("dim-label");
         badge.set_valign (Gtk.Align.CENTER);
         row.add_suffix (badge);
+
+        if (current.stop_command.strip () != ""
+            || current.daemon_command.strip () != "") {
+            var stop_button = new Gtk.Button.from_icon_name (
+                "media-playback-stop-symbolic");
+            stop_button.add_css_class ("flat");
+            stop_button.set_valign (Gtk.Align.CENTER);
+            stop_button.set_tooltip_text ("停止后端");
+            stop_button.clicked.connect (() => {
+                stop_button.set_sensitive (false);
+                var target = find_backend (backend_id);
+                string stop_command = target != null ? target.stop_command : "";
+                runner.stop_backend (backend_id, stop_command);
+            });
+            stop_buttons.set (backend_id, stop_button);
+            row.add_suffix (stop_button);
+        }
 
         var edit_button = new Gtk.Button.from_icon_name ("document-edit-symbolic");
         edit_button.add_css_class ("flat");
@@ -258,6 +303,9 @@ public class SettingsDialog : Adw.PreferencesDialog {
                 current.name = edited.name;
                 current.command = edited.command;
                 current.mode = edited.mode;
+                current.clear_command = edited.clear_command;
+                current.daemon_command = edited.daemon_command;
+                current.stop_command = edited.stop_command;
                 persist ();
                 rebuild_backend_group ();
                 rebuild_bindings_group ();

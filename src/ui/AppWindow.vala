@@ -216,6 +216,9 @@ public class AppWindow : Adw.ApplicationWindow {
         runner.failed.connect ((path, message) => {
             show_toast (message);
         });
+        runner.warning.connect ((message) => {
+            show_toast (message);
+        });
     }
 
     private void setup_thumbnail_pool () {
@@ -329,7 +332,7 @@ public class AppWindow : Adw.ApplicationWindow {
     }
 
     private void open_settings () {
-        var dialog = new SettingsDialog (config, store);
+        var dialog = new SettingsDialog (config, store, runner);
         dialog.changed.connect ((directories_changed) => {
             update_backend_label ();
             refresh_outputs ();
@@ -420,7 +423,21 @@ public class AppWindow : Adw.ApplicationWindow {
             show_toast ("请先在设置中为" + type_name + "选择后端");
             return;
         }
-        runner.apply (item.path, backend, config.selected_output, outputs);
+        var cleanup_backends = new Gee.ArrayList<Backend> ();
+        var seen_ids = new Gee.HashSet<string> ();
+        string[] kinds = {KIND_STATIC, KIND_VIDEO};
+        foreach (var kind in kinds) {
+            var bound = config.get_backend_for_kind (kind);
+            if (bound == null || bound.id == backend.id
+                || bound.clear_command.strip () == ""
+                || seen_ids.contains (bound.id)) {
+                continue;
+            }
+            seen_ids.add (bound.id);
+            cleanup_backends.add (bound);
+        }
+        runner.apply (item.path, backend, config.selected_output, outputs,
+            cleanup_backends);
     }
 
     private void set_current_tile (string path) {
