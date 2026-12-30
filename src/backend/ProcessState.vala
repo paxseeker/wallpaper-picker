@@ -1,10 +1,16 @@
 namespace WallpaperPicker {
 
+public enum TrackedRole {
+    WALLPAPER,
+    DAEMON
+}
+
 public class TrackedProcess : Object {
     public int pid = 0;
     public string output = "";
     public string backend_id = "";
     public string[] argv = new string[0];
+    public TrackedRole role = TrackedRole.WALLPAPER;
 }
 
 public class ProcessStateStore : Object {
@@ -107,6 +113,9 @@ public class ProcessStateStore : Object {
                 builder.add_string_value (arg);
             }
             builder.end_array ();
+            builder.set_member_name ("role");
+            builder.add_string_value (tracked.role == TrackedRole.DAEMON
+                ? "daemon" : "wallpaper");
             builder.end_object ();
         }
         builder.end_array ();
@@ -162,6 +171,20 @@ public class ProcessStateStore : Object {
             args[i] = arg;
         }
         tracked.argv = args;
+
+        if (entry.has_member ("role")) {
+            string role;
+            if (!read_string (entry, "role", out role)) {
+                return null;
+            }
+            if (role == "daemon") {
+                tracked.role = TrackedRole.DAEMON;
+            } else if (role == "wallpaper") {
+                tracked.role = TrackedRole.WALLPAPER;
+            } else {
+                return null;
+            }
+        }
         return tracked;
     }
 

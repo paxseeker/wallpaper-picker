@@ -8,12 +8,20 @@ public class Invocation : Object {
 public class BackendRunner : Object {
     public signal void applied (string path, string backend_name);
     public signal void failed (string path, string message);
+    public signal void warning (string message);
+    public signal void stop_completed (string backend_id, bool success, string message);
 
     private class Request : Object {
         public string path = "";
         public Backend backend;
         public string selected_output = "all";
         public Gee.ArrayList<string> outputs = new Gee.ArrayList<string> ();
+        public Gee.ArrayList<Backend> cleanup_backends = new Gee.ArrayList<Backend> ();
+    }
+
+    private class CleanupInvocation : Object {
+        public string backend_name = "";
+        public string[] argv = new string[0];
     }
 
     private ProcessStateStore store;
@@ -21,6 +29,11 @@ public class BackendRunner : Object {
     private Gee.HashSet<int> stopping_pids = new Gee.HashSet<int> ();
     private bool busy = false;
     private Request? pending = null;
+    private Request? current_request = null;
+    private Gee.ArrayList<Invocation>? current_invocations = null;
+    private Gee.ArrayList<string>? current_warnings = null;
+    private Gee.ArrayList<CleanupInvocation>? current_cleanups = null;
+    private int current_cleanup_index = 0;
 
     public BackendRunner (string? state_path = null) {
         store = new ProcessStateStore (state_path);
@@ -81,6 +94,64 @@ public class BackendRunner : Object {
         return result;
     }
 
+    public static Gee.ArrayList<Invocation>? plan_clear_invocations (
+        string command, string selected_output, Gee.List<string> outputs,
+        out string? error) {
+        error = null;
+        var result = new Gee.ArrayList<Invocation> ();
+        if (command.strip () == "") {
+            return result;
+        }
+        var argv = CommandTemplate.parse_argv (command);
+        if (argv == null || argv.length == 0) {
+            error = "清理命令无效";
+            return null;
+        }
+
+        bool has_output = CommandTemplate.has_output (command);
+        if (has_output) {
+            if (selected_output == "all") {
+                if (outputs.size == 0) {
+                    error = "未找到可用显示器";
+                    return null;
+                }
+                foreach (var output in outputs) {
+                    var expanded = CommandTemplate.expand (command, "", output);
+                    if (expanded == null) {
+                        error = "清理命令无效";
+                        return null;
+                    }
+                    var invocation = new Invocation ();
+                    invocation.argv = expanded;
+                    invocation.output = output;
+                    result.add (invocation);
+                }
+            } else {
+                var expanded = CommandTemplate.expand (
+                    command, "", selected_output);
+                if (expanded == null) {
+                    error = "清理命令无效";
+                    return null;
+                }
+                var invocation = new Invocation ();
+                invocation.argv = expanded;
+                invocation.output = selected_output;
+                result.add (invocation);
+            }
+        } else {
+            var expanded = CommandTemplate.expand (command, "", null);
+            if (expanded == null) {
+                error = "清理命令无效";
+                return null;
+            }
+            var invocation = new Invocation ();
+            invocation.argv = expanded;
+            invocation.output = "";
+            result.add (invocation);
+        }
+        return result;
+    }
+
     public static bool cmdline_matches (string[] recorded, string[] actual) {
         if (recorded.length == 0 || recorded.length != actual.length) {
             return false;
@@ -91,6 +162,21 @@ public class BackendRunner : Object {
             }
         }
         return true;
+    }
+
+    public static bool daemon_argv_matches (string[] recorded, string[] actual) {
+        if (recorded.length == 0 || recorded.length != actual.length) {
+            return false;
+        }
+        for (int i = 1; i < recorded.length; i++) {
+            if (recorded[i] != actual[i]) {
+                return false;
+            }
+        }
+        if (recorded[0] == actual[0]) {
+            return true;
+        }
+        return Path.get_basename (recorded[0]) == Path.get_basename (actual[0]);
     }
 
     public static string[]? read_cmdline (int pid) {
@@ -136,14 +222,61 @@ public class BackendRunner : Object {
         return result;
     }
 
+    public static int find_existing_daemon (string[] argv) {
+        if (argv.length == 0) {
+            return 0;
+        }
+        int self = (int) Posix.getpid ();
+        try {
+            var dir = Dir.open ("/proc");
+            string? name;
+            while ((name = dir.read_name ()) != null) {
+                if (name.length == 0 || name[0] < '0' || name[0] > '9') {
+                    continue;
+                }
+                int pid = int.parse (name);
+                if (pid <= 1 || pid == self) {
+                    continue;
+                }
+                try {
+                    var info = File.new_for_path (
+                        "/proc/%d".printf (pid)).query_info (
+                        FileAttribute.UNIX_UID, FileQueryInfoFlags.NONE, null);
+                    if (info.get_attribute_uint32 (FileAttribute.UNIX_UID)
+                        != (uint32) Posix.getuid ()) {
+                        continue;
+                    }
+                } catch (Error e) {
+                    continue;
+                }
+                var actual = read_cmdline (pid);
+                if (actual == null) {
+                    continue;
+                }
+                if (daemon_argv_matches (argv, actual)) {
+                    return pid;
+                }
+            }
+        } catch (FileError e) {
+            return 0;
+        }
+        return 0;
+    }
+
     public void apply (string path, Backend backend, string selected_output,
-                       Gee.List<string> outputs) {
+                       Gee.List<string> outputs,
+                       Gee.List<Backend>? cleanup_backends = null) {
         var request = new Request ();
         request.path = path;
         request.backend = backend.clone ();
         request.selected_output = selected_output;
         foreach (var output in outputs) {
             request.outputs.add (output);
+        }
+        if (cleanup_backends != null) {
+            foreach (var cleanup in cleanup_backends) {
+                request.cleanup_backends.add (cleanup.clone ());
+            }
         }
 
         if (busy) {
@@ -152,6 +285,108 @@ public class BackendRunner : Object {
         }
         busy = true;
         start_request (request);
+    }
+
+    public void stop_backend (string backend_id, string stop_command) {
+        if (busy) {
+            Timeout.add (50, () => {
+                stop_backend (backend_id, stop_command);
+                return false;
+            });
+            return;
+        }
+        busy = true;
+        run_stop_command (backend_id, stop_command);
+    }
+
+    private void run_stop_command (string backend_id, string stop_command) {
+        if (stop_command.strip () == "") {
+            stop_tracked_for_backend (backend_id, true, "");
+            return;
+        }
+        var argv = CommandTemplate.parse_argv (stop_command);
+        if (argv == null || argv.length == 0) {
+            stop_tracked_for_backend (backend_id, false, "停止命令无效");
+            return;
+        }
+
+        var launcher = new SubprocessLauncher (
+            SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_PIPE);
+        Subprocess proc;
+        try {
+            proc = launcher.spawnv (argv);
+        } catch (Error e) {
+            stop_tracked_for_backend (
+                backend_id, false, "无法启动停止命令：" + e.message);
+            return;
+        }
+
+        proc.communicate_utf8_async.begin (null, null, (obj, res) => {
+            string? stdout_buf = null;
+            string? stderr_buf = null;
+            try {
+                proc.communicate_utf8_async.end (
+                    res, out stdout_buf, out stderr_buf);
+            } catch (Error e) {
+            }
+            if (proc.get_successful ()) {
+                stop_tracked_for_backend (backend_id, true, "");
+                return;
+            }
+            string message = "停止命令失败";
+            string line = first_line (stderr_buf);
+            if (line != "") {
+                message += "：" + line;
+            }
+            stop_tracked_for_backend (backend_id, false, message);
+        });
+    }
+
+    private void stop_tracked_for_backend (string backend_id, bool success,
+                                           string message) {
+        var to_stop = new Gee.ArrayList<int> ();
+        for (int i = tracked.size - 1; i >= 0; i--) {
+            var tracked_process = tracked.get (i);
+            if (tracked_process.backend_id != backend_id) {
+                continue;
+            }
+            var actual = read_cmdline (tracked_process.pid);
+            if (actual != null && tracked_process.pid > 1
+                && tracked_process.pid != (int) Posix.getpid ()
+                && cmdline_matches (tracked_process.argv, actual)) {
+                Posix.kill (tracked_process.pid, Posix.Signal.TERM);
+                stopping_pids.add (tracked_process.pid);
+                to_stop.add (tracked_process.pid);
+            }
+            tracked.remove_at (i);
+        }
+        save_state ();
+
+        if (to_stop.size == 0) {
+            stop_completed (backend_id, success, message);
+            finish_request ();
+            return;
+        }
+
+        int64 start_us = get_monotonic_time ();
+        Timeout.add (100, () => {
+            var remaining = new Gee.ArrayList<int> ();
+            foreach (var pid in to_stop) {
+                if (read_cmdline (pid) != null) {
+                    remaining.add (pid);
+                }
+            }
+            if (remaining.size == 0 || get_monotonic_time () - start_us >= 2000000) {
+                foreach (var pid in remaining) {
+                    Posix.kill (pid, Posix.Signal.KILL);
+                }
+                stop_completed (backend_id, success, message);
+                finish_request ();
+                return false;
+            }
+            to_stop = remaining;
+            return true;
+        });
     }
 
     private void start_request (Request request) {
@@ -167,22 +402,27 @@ public class BackendRunner : Object {
 
         merge_state ();
 
+        var warnings = new Gee.ArrayList<string> ();
         var to_stop = new Gee.ArrayList<int> ();
-        foreach (var tracked_process in tracked) {
+        for (int i = tracked.size - 1; i >= 0; i--) {
+            var tracked_process = tracked.get (i);
+            if (tracked_process.role != TrackedRole.WALLPAPER) {
+                continue;
+            }
             var actual = read_cmdline (tracked_process.pid);
             if (actual != null && tracked_process.pid > 1
                 && tracked_process.pid != (int) Posix.getpid ()
                 && cmdline_matches (tracked_process.argv, actual)) {
-                Posix.kill (tracked_process.pid, Posix.SIGTERM);
+                Posix.kill (tracked_process.pid, Posix.Signal.TERM);
                 stopping_pids.add (tracked_process.pid);
                 to_stop.add (tracked_process.pid);
             }
+            tracked.remove_at (i);
         }
-        tracked.clear ();
 
         if (to_stop.size == 0) {
             save_state ();
-            spawn_invocations (request, invocations);
+            prepare_request (request, invocations, warnings);
             return;
         }
 
@@ -196,15 +436,214 @@ public class BackendRunner : Object {
             }
             if (remaining.size == 0 || get_monotonic_time () - start_us >= 2000000) {
                 foreach (var pid in remaining) {
-                    Posix.kill (pid, Posix.SIGKILL);
+                    Posix.kill (pid, Posix.Signal.KILL);
                 }
                 save_state ();
-                spawn_invocations (request, invocations);
+                prepare_request (request, invocations, warnings);
                 return false;
             }
             to_stop = remaining;
             return true;
         });
+    }
+
+    private void prepare_request (Request request,
+                                  Gee.ArrayList<Invocation> invocations,
+                                  Gee.ArrayList<string> warnings) {
+        current_request = request;
+        current_invocations = invocations;
+        current_warnings = warnings;
+        ensure_daemon ();
+    }
+
+    private void ensure_daemon () {
+        var request = current_request;
+        var warnings = current_warnings;
+        string command = request.backend.daemon_command;
+        if (command.strip () == "") {
+            run_cleanups ();
+            return;
+        }
+        var argv = CommandTemplate.parse_argv (command);
+        if (argv == null || argv.length == 0) {
+            warnings.add ("守护命令无效：" + request.backend.name);
+            run_cleanups ();
+            return;
+        }
+
+        foreach (var tracked_process in tracked) {
+            if (tracked_process.role != TrackedRole.DAEMON
+                || tracked_process.backend_id != request.backend.id) {
+                continue;
+            }
+            var actual = read_cmdline (tracked_process.pid);
+            if (actual != null && tracked_process.pid > 1
+                && tracked_process.pid != (int) Posix.getpid ()
+                && cmdline_matches (tracked_process.argv, actual)) {
+                run_cleanups ();
+                return;
+            }
+        }
+
+        if (find_existing_daemon (argv) > 0) {
+            run_cleanups ();
+            return;
+        }
+
+        var launcher = new SubprocessLauncher (
+            SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_PIPE);
+        Subprocess proc;
+        try {
+            proc = launcher.spawnv (argv);
+        } catch (Error e) {
+            warnings.add ("无法启动守护命令 %s：%s".printf (
+                request.backend.name, e.message));
+            run_cleanups ();
+            return;
+        }
+        int pid = int.parse (proc.get_identifier ());
+        stopping_pids.remove (pid);
+
+        bool decided = false;
+        bool exited = false;
+        uint timer_id = 0;
+
+        proc.communicate_utf8_async.begin (null, null, (obj, res) => {
+            string? stdout_buf = null;
+            string? stderr_buf = null;
+            try {
+                proc.communicate_utf8_async.end (
+                    res, out stdout_buf, out stderr_buf);
+            } catch (Error e) {
+            }
+            exited = true;
+            if (timer_id != 0) {
+                Source.remove (timer_id);
+                timer_id = 0;
+            }
+            if (!decided) {
+                decided = true;
+                if (!proc.get_successful ()) {
+                    string message = "守护命令失败";
+                    string line = first_line (stderr_buf);
+                    if (line != "") {
+                        message += "：" + line;
+                    }
+                    warnings.add (message);
+                }
+                run_cleanups ();
+                return;
+            }
+            remove_tracked (pid);
+            stopping_pids.remove (pid);
+            save_state ();
+        });
+
+        timer_id = Timeout.add (500, () => {
+            timer_id = 0;
+            if (decided || exited) {
+                return false;
+            }
+            decided = true;
+            var tracked_process = new TrackedProcess ();
+            tracked_process.pid = pid;
+            tracked_process.output = "";
+            tracked_process.backend_id = request.backend.id;
+            var actual = read_cmdline (pid);
+            tracked_process.argv = actual != null ? actual : argv;
+            tracked_process.role = TrackedRole.DAEMON;
+            tracked.add (tracked_process);
+            save_state ();
+            run_cleanups ();
+            return false;
+        });
+    }
+
+    private void run_cleanups () {
+        var request = current_request;
+        var warnings = current_warnings;
+        current_cleanups = new Gee.ArrayList<CleanupInvocation> ();
+        foreach (var backend in request.cleanup_backends) {
+            if (backend.id == request.backend.id
+                || backend.clear_command.strip () == "") {
+                continue;
+            }
+            string? error;
+            var invocations = plan_clear_invocations (
+                backend.clear_command, request.selected_output,
+                request.outputs, out error);
+            if (invocations == null) {
+                warnings.add ("清理命令无效（%s）：%s".printf (
+                    backend.name, error ?? "无法解析"));
+                continue;
+            }
+            foreach (var invocation in invocations) {
+                var cleanup = new CleanupInvocation ();
+                cleanup.backend_name = backend.name;
+                cleanup.argv = invocation.argv;
+                current_cleanups.add (cleanup);
+            }
+        }
+        current_cleanup_index = 0;
+        run_next_cleanup ();
+    }
+
+    private void run_next_cleanup () {
+        var cleanups = current_cleanups;
+        var warnings = current_warnings;
+        if (current_cleanup_index >= cleanups.size) {
+            spawn_invocations (current_request, current_invocations, warnings);
+            return;
+        }
+        var current = cleanups.get (current_cleanup_index);
+        current_cleanup_index++;
+        var launcher = new SubprocessLauncher (
+            SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_PIPE);
+        Subprocess proc;
+        try {
+            proc = launcher.spawnv (current.argv);
+        } catch (Error e) {
+            warnings.add ("清理命令启动失败（%s）：%s".printf (
+                current.backend_name, e.message));
+            run_next_cleanup ();
+            return;
+        }
+        proc.communicate_utf8_async.begin (null, null, (obj, res) => {
+            string? stdout_buf = null;
+            string? stderr_buf = null;
+            try {
+                proc.communicate_utf8_async.end (
+                    res, out stdout_buf, out stderr_buf);
+            } catch (Error e) {
+            }
+            if (!proc.get_successful ()) {
+                string message = "清理命令失败（%s）".printf (
+                    current.backend_name);
+                string line = first_line (stderr_buf);
+                if (line != "") {
+                    message += "：" + line;
+                }
+                warnings.add (message);
+            }
+            run_next_cleanup ();
+        });
+    }
+
+    private void emit_warnings (Gee.ArrayList<string> warnings) {
+        foreach (var message in warnings) {
+            warning (message);
+        }
+    }
+
+    private void emit_success (Request request, Gee.ArrayList<string> warnings) {
+        applied (request.path, request.backend.name);
+        emit_warnings (warnings);
+    }
+
+    private void emit_failure (Request request, string message,
+                               Gee.ArrayList<string> warnings) {
+        emit_warnings (warnings);
+        failed (request.path, message);
     }
 
     private void merge_state () {
@@ -222,27 +661,32 @@ public class BackendRunner : Object {
         }
     }
 
-    private void spawn_invocations (Request request, Gee.ArrayList<Invocation> invocations) {
+    private void spawn_invocations (Request request,
+                                    Gee.ArrayList<Invocation> invocations,
+                                    Gee.ArrayList<string> warnings) {
         if (request.backend.mode == BackendMode.PERSISTENT) {
             bool all_ok = true;
             foreach (var invocation in invocations) {
-                if (!start_persistent_one (request, invocation)) {
+                if (!start_persistent_one (request, invocation, warnings)) {
                     all_ok = false;
                     break;
                 }
             }
             if (all_ok) {
-                applied (request.path, request.backend.name);
+                emit_success (request, warnings);
             }
             finish_request ();
         } else {
-            run_oneshot (request, invocations, 0);
+            run_oneshot (request, invocations, 0, warnings);
         }
     }
 
-    private void run_oneshot (Request request, Gee.ArrayList<Invocation> invocations, int index) {
+    private void run_oneshot (Request request,
+                              Gee.ArrayList<Invocation> invocations,
+                              int index,
+                              Gee.ArrayList<string> warnings) {
         if (index >= invocations.size) {
-            applied (request.path, request.backend.name);
+            emit_success (request, warnings);
             finish_request ();
             return;
         }
@@ -254,7 +698,8 @@ public class BackendRunner : Object {
         try {
             proc = launcher.spawnv (invocation.argv);
         } catch (Error e) {
-            failed (request.path, "无法启动后端 %s：%s".printf (request.backend.name, e.message));
+            emit_failure (request, "无法启动后端 %s：%s".printf (
+                request.backend.name, e.message), warnings);
             finish_request ();
             return;
         }
@@ -268,29 +713,33 @@ public class BackendRunner : Object {
             }
 
             if (!proc.get_successful ()) {
-                failed (request.path, format_failure (
-                    request.backend.name, invocation.output, proc, stderr_buf));
+                emit_failure (request, format_failure (
+                    request.backend.name, invocation.output, proc, stderr_buf),
+                    warnings);
                 finish_request ();
                 return;
             }
-            run_oneshot (request, invocations, index + 1);
+            run_oneshot (request, invocations, index + 1, warnings);
         });
     }
 
-    private bool start_persistent_one (Request request, Invocation invocation) {
+    private bool start_persistent_one (Request request, Invocation invocation,
+                                       Gee.ArrayList<string> warnings) {
         var launcher = new SubprocessLauncher (
             SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_PIPE);
         Subprocess proc;
         try {
             proc = launcher.spawnv (invocation.argv);
         } catch (Error e) {
-            failed (request.path, "无法启动后端 %s：%s".printf (request.backend.name, e.message));
+            emit_failure (request, "无法启动后端 %s：%s".printf (
+                request.backend.name, e.message), warnings);
             return false;
         }
 
         string? identifier = proc.get_identifier ();
         if (identifier == null) {
-            failed (request.path, "无法启动后端 %s：无法获取进程 ID".printf (request.backend.name));
+            emit_failure (request, "无法启动后端 %s：无法获取进程 ID".printf (
+                request.backend.name), warnings);
             return false;
         }
         int pid = int.parse (identifier);
@@ -301,6 +750,7 @@ public class BackendRunner : Object {
         tracked_process.output = invocation.output;
         tracked_process.backend_id = request.backend.id;
         tracked_process.argv = invocation.argv;
+        tracked_process.role = TrackedRole.WALLPAPER;
         tracked.add (tracked_process);
         save_state ();
 
@@ -332,6 +782,11 @@ public class BackendRunner : Object {
     }
 
     private void finish_request () {
+        current_request = null;
+        current_invocations = null;
+        current_warnings = null;
+        current_cleanups = null;
+        current_cleanup_index = 0;
         if (pending != null) {
             var next = pending;
             pending = null;

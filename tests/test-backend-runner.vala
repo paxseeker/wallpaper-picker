@@ -11,6 +11,7 @@ private class RunnerProbe : Object {
     public int applied_count = 0;
     public int failed_count = 0;
     public bool timed_out = false;
+    public Gee.ArrayList<string> warnings = new Gee.ArrayList<string> ();
 
     public RunnerProbe (BackendRunner runner) {
         this.runner = runner;
@@ -27,25 +28,30 @@ private class RunnerProbe : Object {
             last_failed = msg;
             loop.quit ();
         });
+        runner.warning.connect ((msg) => {
+            warnings.add (msg);
+        });
     }
 
     public void apply_and_wait (string path, Backend backend, string selected_output,
-                                Gee.List<string> outputs) {
+                                Gee.List<string> outputs,
+                                Gee.List<Backend>? cleanup_backends = null) {
         timed_out = false;
         last_path = null;
         last_applied = null;
         last_failed = null;
+        warnings.clear ();
         int before = applied_count + failed_count;
 
         uint tid = 0;
-        tid = Timeout.add_seconds (5, () => {
+        tid = Timeout.add_seconds (6, () => {
             timed_out = true;
             tid = 0;
             loop.quit ();
             return false;
         });
         Idle.add (() => {
-            runner.apply (path, backend, selected_output, outputs);
+            runner.apply (path, backend, selected_output, outputs, cleanup_backends);
             return false;
         });
         loop.run ();
@@ -56,6 +62,81 @@ private class RunnerProbe : Object {
         assert (!timed_out);
         assert (applied_count + failed_count == before + 1);
     }
+}
+
+private string make_script (string root, string name, string content) {
+    string path = Path.build_filename (root, name);
+    write_file (path, content);
+    assert (Posix.chmod (path, 0755) == 0);
+    return path;
+}
+
+private class StopProbe : Object {
+    public MainLoop loop = new MainLoop ();
+    public bool done = false;
+    public bool success = false;
+    public string message = "";
+
+    public StopProbe (BackendRunner runner, string target_id) {
+        runner.stop_completed.connect ((backend_id, ok, msg) => {
+            if (backend_id == target_id) {
+                done = true;
+                success = ok;
+                message = msg;
+                loop.quit ();
+            }
+        });
+    }
+
+    public void stop_and_wait (BackendRunner runner, string backend_id, string command) {
+        done = false;
+        success = false;
+        message = "";
+        bool timed_out = false;
+        uint tid = 0;
+        tid = Timeout.add_seconds (6, () => {
+            timed_out = true;
+            tid = 0;
+            loop.quit ();
+            return false;
+        });
+        Idle.add (() => {
+            runner.stop_backend (backend_id, command);
+            return false;
+        });
+        loop.run ();
+        if (tid != 0) {
+            Source.remove (tid);
+            tid = 0;
+        }
+        assert (!timed_out);
+        assert (done);
+    }
+}
+
+private string read_text (string path) {
+    string contents = "";
+    if (FileUtils.test (path, FileTest.EXISTS)) {
+        try {
+            FileUtils.get_contents (path, out contents);
+        } catch (Error e) {
+        }
+    }
+    return contents;
+}
+
+private int count_substring (string text, string needle) {
+    int count = 0;
+    int start = 0;
+    while (true) {
+        int index = text.index_of (needle, start);
+        if (index < 0) {
+            break;
+        }
+        count++;
+        start = index + needle.length;
+    }
+    return count;
 }
 
 public static void add_backend_runner_tests () {
@@ -315,6 +396,349 @@ public static void add_backend_runner_tests () {
         foreach (var pid in seen_pids) {
             Posix.kill (pid, Posix.SIGKILL);
         }
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/state-role", () => {
+        string root = make_temp_dir ();
+        string path = Path.build_filename (root, "state.json");
+        var store = new ProcessStateStore (path);
+        var list = new Gee.ArrayList<TrackedProcess> ();
+        var tp = new TrackedProcess ();
+        tp.pid = 4321;
+        tp.output = "";
+        tp.backend_id = "zpaper";
+        tp.role = TrackedRole.DAEMON;
+        string[] args = {"zpaper"};
+        tp.argv = args;
+        list.add (tp);
+        assert (store.save (list));
+
+        var loaded = new ProcessStateStore (path).load ();
+        assert (loaded.size == 1);
+        assert (loaded.get (0).role == TrackedRole.DAEMON);
+        assert (loaded.get (0).output == "");
+
+        write_file (path, "{\"processes\":[{\"pid\":4321,\"output\":\"DP-1\",\"backend_id\":\"x\",\"argv\":[\"x\"]}]}");
+        loaded = new ProcessStateStore (path).load ();
+        assert (loaded.size == 1 && loaded.get (0).role == TrackedRole.WALLPAPER);
+
+        write_file (path, "{\"processes\":[{\"pid\":4321,\"output\":\"DP-1\",\"backend_id\":\"x\",\"argv\":[\"x\"],\"role\":\"bogus\"}]}");
+        assert (new ProcessStateStore (path).load ().is_empty);
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/daemon-argv-matches", () => {
+        string[] bare = {"zpaper"};
+        string[] path = {"/nix/store/abc/bin/zpaper"};
+        string[] with_arg = {"/nix/store/abc/bin/zpaper", "--config"};
+        assert (BackendRunner.daemon_argv_matches (bare, bare));
+        assert (BackendRunner.daemon_argv_matches (bare, path));
+        assert (!BackendRunner.daemon_argv_matches (bare, with_arg));
+        assert (!BackendRunner.daemon_argv_matches (with_arg, path));
+        string[] abs = {"wallpaper", "daemon", "--background"};
+        string[] ext = {"/nix/store/abc/bin/wallpaper", "daemon", "--background"};
+        assert (BackendRunner.daemon_argv_matches (abs, ext));
+        string[] other = {"/nix/store/abc/bin/wallpaper", "daemon"};
+        assert (!BackendRunner.daemon_argv_matches (abs, other));
+    });
+
+    Test.add_func ("/runner/plan-clear-invocations", () => {
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+        outs.add ("eDP-1");
+        string? err;
+        var inv = BackendRunner.plan_clear_invocations (
+            "wallpaper clear {output}", "all", outs, out err);
+        assert (inv != null && inv.size == 2 && err == null);
+        assert (inv.get (0).argv[2] == "DP-1" && inv.get (0).output == "DP-1");
+        assert (inv.get (1).argv[2] == "eDP-1" && inv.get (1).output == "eDP-1");
+
+        inv = BackendRunner.plan_clear_invocations (
+            "wallpaper clear {output}", "eDP-1", outs, out err);
+        assert (inv != null && inv.size == 1 && inv.get (0).argv[2] == "eDP-1");
+
+        inv = BackendRunner.plan_clear_invocations (
+            "wallpaper clear --all", "all", outs, out err);
+        assert (inv != null && inv.size == 1 && inv.get (0).output == "");
+
+        inv = BackendRunner.plan_clear_invocations ("", "all", outs, out err);
+        assert (inv != null && inv.size == 0 && err == null);
+
+        inv = BackendRunner.plan_clear_invocations (
+            "sh -c \"unterminated", "all", outs, out err);
+        assert (inv == null && err != null);
+    });
+
+    Test.add_func ("/runner/cleanup-order-and-skip", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string state_path = Path.build_filename (root, "state.json");
+        var runner = new BackendRunner (state_path);
+        var probe = new RunnerProbe (runner);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+        outs.add ("eDP-1");
+
+        var target = new Backend ();
+        target.id = "target";
+        target.name = "Target";
+        target.command = "/bin/sh -c \"echo apply >> " + log + "\" {path}";
+        target.mode = BackendMode.ONESHOT;
+
+        var other = new Backend ();
+        other.id = "other";
+        other.name = "Other";
+        other.command = "/bin/sh -c \"echo nope >> " + log + "\" {path}";
+        other.clear_command =
+            "/bin/sh -c \"echo clear-{output} >> " + log + "\"";
+
+        var same_id = new Backend ();
+        same_id.id = "target";
+        same_id.name = "Same";
+        same_id.command = target.command;
+        same_id.clear_command =
+            "/bin/sh -c \"echo bad >> " + log + "\"";
+
+        var cleanup = new Gee.ArrayList<Backend> ();
+        cleanup.add (other);
+        cleanup.add (same_id);
+        probe.apply_and_wait ("/w/a.png", target, "all", outs, cleanup);
+        assert (probe.last_applied == "Target" && probe.last_failed == null);
+        assert (probe.warnings.is_empty);
+        string text = read_text (log);
+        int first = text.index_of ("clear-DP-1");
+        int second = text.index_of ("clear-eDP-1");
+        int apply = text.index_of ("apply");
+        assert (first >= 0 && second > first && apply > second);
+        assert (!text.contains ("bad"));
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/cleanup-failure-warns", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string state_path = Path.build_filename (root, "state.json");
+        var runner = new BackendRunner (state_path);
+        var probe = new RunnerProbe (runner);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+
+        var target = new Backend ();
+        target.id = "target";
+        target.name = "Target";
+        target.command = "/bin/sh -c \"echo apply >> " + log + "\" {path}";
+        target.mode = BackendMode.ONESHOT;
+
+        var failing = new Backend ();
+        failing.id = "failing";
+        failing.name = "Failing";
+        failing.command = "/bin/sh -c \"echo nope >> " + log + "\" {path}";
+        failing.clear_command =
+            "/bin/sh -c \"echo cleanfail >&2; exit 3\"";
+
+        var cleanup = new Gee.ArrayList<Backend> ();
+        cleanup.add (failing);
+        probe.apply_and_wait ("/w/a.png", target, "all", outs, cleanup);
+        assert (probe.last_applied == "Target" && probe.last_failed == null);
+        assert (probe.warnings.size == 1);
+        bool saw_fail = false;
+        foreach (var msg in probe.warnings) {
+            if (msg.contains ("cleanfail")) {
+                saw_fail = true;
+            }
+        }
+        assert (saw_fail);
+        assert (read_text (log).contains ("apply"));
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/daemon-lifecycle", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string state_path = Path.build_filename (root, "state.json");
+        string name = "wp-daemon-" + Path.get_basename (root);
+        string script = make_script (root, name,
+            "#!/bin/sh\necho \"daemon $*\" >> '" + log +
+            "'\ntrap 'exit 0' TERM\nwhile true; do sleep 0.05; done\n");
+        int daemon_pid = 0;
+
+        var runner = new BackendRunner (state_path);
+        var probe = new RunnerProbe (runner);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+
+        var backend = new Backend ();
+        backend.id = "target";
+        backend.name = "Target";
+        backend.command = "/bin/sh -c \"echo apply >> " + log + "\" {path}";
+        backend.mode = BackendMode.ONESHOT;
+        backend.daemon_command = "/bin/sh \"%s\" --arg".printf (script);
+
+        probe.apply_and_wait ("/w/a.png", backend, "all", outs);
+        assert (probe.last_applied == "Target" && probe.last_failed == null);
+        assert (probe.warnings.is_empty);
+        var state = new ProcessStateStore (state_path).load ();
+        assert (state.size == 1);
+        assert (state.get (0).role == TrackedRole.DAEMON);
+        assert (state.get (0).backend_id == "target");
+        assert (state.get (0).output == "");
+        daemon_pid = state.get (0).pid;
+        assert (BackendRunner.read_cmdline (daemon_pid) != null);
+        string text = read_text (log);
+        assert (count_substring (text, "daemon --arg") == 1);
+        assert (count_substring (text, "apply") == 1);
+
+        probe.apply_and_wait ("/w/b.png", backend, "all", outs);
+        assert (probe.last_applied == "Target" && probe.last_failed == null);
+        state = new ProcessStateStore (state_path).load ();
+        assert (state.size == 1 && state.get (0).pid == daemon_pid);
+        text = read_text (log);
+        assert (count_substring (text, "daemon --arg") == 1);
+        assert (count_substring (text, "apply") == 2);
+
+        if (daemon_pid > 0) {
+            Posix.kill (daemon_pid, Posix.Signal.KILL);
+        }
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/daemon-scan-external", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string state_path = Path.build_filename (root, "state.json");
+        string name = "wp-ext-" + Path.get_basename (root);
+        string script = make_script (root, name,
+            "#!/bin/sh\necho \"daemon $*\" >> '" + log +
+            "'\ntrap 'exit 0' TERM\nwhile true; do sleep 0.05; done\n");
+
+        var launcher = new SubprocessLauncher (SubprocessFlags.NONE);
+        string[] ext_argv = {"/bin/sh", script, "--arg"};
+        var ext_proc = launcher.spawnv (ext_argv);
+        int ext_pid = int.parse (ext_proc.get_identifier ());
+        Thread.usleep (150000);
+
+        var runner = new BackendRunner (state_path);
+        var probe = new RunnerProbe (runner);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+        var backend = new Backend ();
+        backend.id = "target";
+        backend.name = "Target";
+        backend.command = "/bin/sh -c \"echo apply >> " + log + "\" {path}";
+        backend.mode = BackendMode.ONESHOT;
+        backend.daemon_command = "/bin/sh \"%s\" --arg".printf (script);
+
+        probe.apply_and_wait ("/w/a.png", backend, "all", outs);
+        assert (probe.last_applied == "Target" && probe.last_failed == null);
+        assert (probe.warnings.is_empty);
+        string text = read_text (log);
+        assert (count_substring (text, "daemon --arg") == 1);
+        assert (count_substring (text, "apply") == 1);
+        assert (new ProcessStateStore (state_path).load ().is_empty);
+
+        Posix.kill (ext_pid, Posix.Signal.KILL);
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/daemon-exit-codes", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string state_path = Path.build_filename (root, "state.json");
+        var runner = new BackendRunner (state_path);
+        var probe = new RunnerProbe (runner);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+
+        var zero = new Backend ();
+        zero.id = "zero";
+        zero.name = "Zero";
+        zero.command = "/bin/sh -c \"echo apply >> " + log + "\" {path}";
+        zero.mode = BackendMode.ONESHOT;
+        zero.daemon_command = "/bin/sh -c \"echo ensured >> " + log + "\"";
+        probe.apply_and_wait ("/w/a.png", zero, "all", outs);
+        assert (probe.last_applied == "Zero" && probe.last_failed == null);
+        assert (probe.warnings.is_empty);
+        string text = read_text (log);
+        assert (text.contains ("ensured") && text.contains ("apply"));
+        assert (new ProcessStateStore (state_path).load ().is_empty);
+
+        var nonzero = new Backend ();
+        nonzero.id = "nonzero";
+        nonzero.name = "NonZero";
+        nonzero.command = zero.command;
+        nonzero.mode = BackendMode.ONESHOT;
+        nonzero.daemon_command = "/bin/sh -c \"echo daemonfail >&2; exit 5\"";
+        probe.apply_and_wait ("/w/b.png", nonzero, "all", outs);
+        assert (probe.last_applied == "NonZero" && probe.last_failed == null);
+        bool saw_fail = false;
+        foreach (var msg in probe.warnings) {
+            if (msg.contains ("daemonfail")) {
+                saw_fail = true;
+            }
+        }
+        assert (saw_fail);
+        assert (new ProcessStateStore (state_path).load ().is_empty);
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/stop-backend", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string state_path = Path.build_filename (root, "state.json");
+        string name = "wp-stop-" + Path.get_basename (root);
+        string script = make_script (root, name,
+            "#!/bin/sh\necho \"daemon $*\" >> '" + log +
+            "'\ntrap 'exit 0' TERM\nwhile true; do sleep 0.05; done\n");
+        var runner = new BackendRunner (state_path);
+        var probe = new RunnerProbe (runner);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+
+        var a = new Backend ();
+        a.id = "a";
+        a.name = "A";
+        a.command = "/bin/sh -c \"echo apply-a >> " + log + "\" {path}";
+        a.mode = BackendMode.ONESHOT;
+        a.daemon_command = "/bin/sh \"%s\" --a".printf (script);
+        var b = new Backend ();
+        b.id = "b";
+        b.name = "B";
+        b.command = "/bin/sh -c \"echo apply-b >> " + log + "\" {path}";
+        b.mode = BackendMode.ONESHOT;
+        b.daemon_command = "/bin/sh \"%s\" --b".printf (script);
+
+        probe.apply_and_wait ("/w/a.png", a, "all", outs);
+        probe.apply_and_wait ("/w/b.png", b, "all", outs);
+        var state = new ProcessStateStore (state_path).load ();
+        assert (state.size == 2);
+        int a_pid = 0;
+        int b_pid = 0;
+        foreach (var tp in state) {
+            assert (tp.role == TrackedRole.DAEMON);
+            if (tp.backend_id == "a") {
+                a_pid = tp.pid;
+            } else if (tp.backend_id == "b") {
+                b_pid = tp.pid;
+            }
+        }
+        assert (a_pid > 0 && b_pid > 0);
+
+        var stop_a = new StopProbe (runner, "a");
+        stop_a.stop_and_wait (runner, "a",
+            "/bin/sh -c \"echo stop-a >> " + log + "; echo stopfail >&2; exit 4\"");
+        assert (!stop_a.success && stop_a.message.contains ("stopfail"));
+        assert (BackendRunner.read_cmdline (a_pid) == null);
+        assert (BackendRunner.read_cmdline (b_pid) != null);
+        state = new ProcessStateStore (state_path).load ();
+        assert (state.size == 1 && state.get (0).backend_id == "b");
+        assert (read_text (log).contains ("stop-a"));
+
+        var stop_b = new StopProbe (runner, "b");
+        stop_b.stop_and_wait (runner, "b", "");
+        assert (stop_b.success);
+        assert (BackendRunner.read_cmdline (b_pid) == null);
+        assert (new ProcessStateStore (state_path).load ().is_empty);
         remove_tree (root);
     });
 }
