@@ -7,7 +7,6 @@ public class BackendEditorDialog : Adw.Dialog {
     private bool is_new;
     private Adw.EntryRow name_row;
     private Adw.EntryRow command_row;
-    private Adw.ComboRow mode_row;
     private Adw.EntryRow clear_row;
     private Adw.EntryRow daemon_row;
     private Adw.EntryRow stop_row;
@@ -46,7 +45,7 @@ public class BackendEditorDialog : Adw.Dialog {
         var group = new Adw.PreferencesGroup ();
         group.set_title ("后端");
         group.set_description (
-            "使用 {path} 表示壁纸路径（必填）；可选 {output} 表示显示器，例如 swaybg -o {output} -i {path}。运行方式只描述命令本身是否持续运行，不是指它创建的 daemon 是否常驻。");
+            "使用 {path} 表示壁纸路径（必填）；可选 {output} 表示显示器，例如 swaybg -o {output} -i {path}。命令启动后观察约 0.5 秒：期间退出则按退出码判断成功或失败；仍在运行则视为常驻命令并提示成功，之后不再跟踪。");
 
         name_row = new Adw.EntryRow ();
         name_row.set_title ("名称");
@@ -63,14 +62,6 @@ public class BackendEditorDialog : Adw.Dialog {
             validate (true);
         });
         group.add (command_row);
-
-        mode_row = new Adw.ComboRow ();
-        mode_row.set_title ("运行方式");
-        string[] mode_names = {"执行后退出", "保持运行"};
-        var modes = new Gtk.StringList (mode_names);
-        mode_row.set_model (modes);
-        mode_row.set_selected (draft.mode == BackendMode.PERSISTENT ? 1 : 0);
-        group.add (mode_row);
 
         page.add (group);
 
@@ -169,8 +160,6 @@ public class BackendEditorDialog : Adw.Dialog {
         }
         draft.name = name;
         draft.command = command;
-        draft.mode = mode_row.get_selected () == 1
-            ? BackendMode.PERSISTENT : BackendMode.ONESHOT;
         draft.clear_command = clear_row.get_text ().strip ();
         draft.daemon_command = daemon_row.get_text ().strip ();
         draft.stop_command = stop_row.get_text ().strip ();

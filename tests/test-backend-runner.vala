@@ -72,10 +72,10 @@ private string make_script (string root, string name, string content) {
 }
 
 private BackendRunner make_runner (int cleanup_ms = 3000,
-                                   int oneshot_ms = 10000,
+                                   int observe_ms = 100,
                                    int stop_ms = 5000,
                                    int daemon_ms = 100) {
-    return new BackendRunner (cleanup_ms, oneshot_ms, stop_ms, daemon_ms);
+    return new BackendRunner (cleanup_ms, observe_ms, stop_ms, daemon_ms);
 }
 
 private void spin_wait (int ms) {
@@ -164,6 +164,26 @@ private void wait_for_file (string path) {
     assert (read_text (path) != "");
 }
 
+private int count_nonempty_lines (string text) {
+    int count = 0;
+    foreach (var line in text.split ("\n")) {
+        if (line.strip () != "") {
+            count++;
+        }
+    }
+    return count;
+}
+
+private void wait_for_lines (string path, int expected) {
+    for (int i = 0; i < 100; i++) {
+        if (count_nonempty_lines (read_text (path)) >= expected) {
+            return;
+        }
+        Thread.usleep (20000);
+    }
+    assert (count_nonempty_lines (read_text (path)) >= expected);
+}
+
 private int count_substring (string text, string needle) {
     int count = 0;
     int start = 0;
@@ -250,7 +270,8 @@ public static void add_backend_runner_tests () {
         bad.id = "bad";
         bad.name = "bad";
         bad.command = "/bin/sh -c \"echo boom >&2; exit 7\" {path}";
-        bad.mode = BackendMode.ONESHOT;
+        // 旧配置里的 mode 已被忽略，快速失败的命令必须报错。
+        bad.mode = BackendMode.PERSISTENT;
         probe.apply_and_wait ("/w/a.png", bad, "all", outs);
         assert (probe.last_path == "/w/a.png");
         assert (probe.last_failed != null && probe.last_failed.contains ("boom"));
@@ -266,9 +287,10 @@ public static void add_backend_runner_tests () {
         assert (probe.last_failed != null && probe.last_failed.contains ("无法启动后端"));
     });
 
-    Test.add_func ("/runner/persistent-launch", () => {
+    Test.add_func ("/runner/auto-detect", () => {
         string root = make_temp_dir ();
         string pid_file = Path.build_filename (root, "persist.pid");
+        string log = Path.build_filename (root, "log");
         string script = make_script (root, "wp-persist",
             "#!/bin/sh\necho $$ > '" + pid_file +
             "'\ntrap 'exit 0' TERM\nwhile true; do sleep 0.05; done\n");
@@ -277,14 +299,15 @@ public static void add_backend_runner_tests () {
         var outs = new Gee.ArrayList<string> ();
         outs.add ("DP-1");
 
-        var persistent = new Backend ();
-        persistent.id = "persistent";
-        persistent.name = "Persistent";
-        persistent.command = "\"%s\" {path}".printf (script);
-        persistent.mode = BackendMode.PERSISTENT;
+        var long_running = new Backend ();
+        long_running.id = "long";
+        long_running.name = "Long";
+        long_running.command = "\"%s\" {path}".printf (script);
+        // 旧配置里的 mode 已被忽略：观察期内未退出即视为常驻成功。
+        long_running.mode = BackendMode.ONESHOT;
 
-        probe.apply_and_wait ("/w/a.png", persistent, "all", outs);
-        assert (probe.last_applied == "Persistent" && probe.last_failed == null);
+        probe.apply_and_wait ("/w/a.png", long_running, "all", outs);
+        assert (probe.last_applied == "Long" && probe.last_failed == null);
         wait_for_file (pid_file);
         int pid = int.parse (read_text (pid_file).strip ());
         assert (pid > 0);
@@ -292,18 +315,45 @@ public static void add_backend_runner_tests () {
         Posix.kill (pid, Posix.Signal.KILL);
         wait_until_gone (pid);
 
-        string exit_script = make_script (root, "wp-persist-exit",
-            "#!/bin/sh\nexit 7\n");
-        var exits = new Backend ();
-        exits.id = "exits";
-        exits.name = "Exits";
-        exits.command = "\"%s\" {path}".printf (exit_script);
-        exits.mode = BackendMode.PERSISTENT;
+        string slow_exit = make_script (root, "wp-slow-exit",
+            "#!/bin/sh\nsleep 0.35\necho late >&2\nexit 7\n");
+        var slow = new Backend ();
+        slow.id = "slow";
+        slow.name = "Slow";
+        slow.command = "\"%s\" {path}".printf (slow_exit);
         int failed_before = probe.failed_count;
-        probe.apply_and_wait ("/w/b.png", exits, "all", outs);
-        assert (probe.last_applied == "Exits");
-        spin_wait (250);
+        probe.apply_and_wait ("/w/b.png", slow, "all", outs);
+        assert (probe.last_applied == "Slow" && probe.last_failed == null);
+        spin_wait (450);
         assert (probe.failed_count == failed_before);
+
+        string multi_script = make_script (root, "wp-multi",
+            "#!/bin/sh\necho \"$$ $2\" >> '" + log +
+            "'\ntrap 'exit 0' TERM\nwhile true; do sleep 0.05; done\n");
+        var multi = new Backend ();
+        multi.id = "multi";
+        multi.name = "Multi";
+        multi.command = "\"%s\" %s {output}".printf (multi_script, "{path}");
+        multi.mode = BackendMode.ONESHOT;
+        outs.add ("eDP-1");
+        probe.apply_and_wait ("/w/c.png", multi, "all", outs);
+        assert (probe.last_applied == "Multi" && probe.last_failed == null);
+        wait_for_lines (log, 2);
+        string multi_log = read_text (log);
+        assert (multi_log.contains (" DP-1"));
+        assert (multi_log.contains (" eDP-1"));
+        foreach (var line in multi_log.split ("\n")) {
+            string trimmed = line.strip ();
+            if (trimmed == "") {
+                continue;
+            }
+            int space = trimmed.index_of (" ");
+            int multi_pid = int.parse (space > 0 ? trimmed.substring (0, space) : trimmed);
+            if (multi_pid > 1) {
+                Posix.kill (multi_pid, Posix.Signal.KILL);
+                wait_until_gone (multi_pid);
+            }
+        }
         remove_tree (root);
     });
 
@@ -678,7 +728,7 @@ public static void add_backend_runner_tests () {
         string script = make_script (root, "wp-clean-hang",
             "#!/bin/sh\necho $$ > '" + pid_file + "'\ntrap 'exit 0' TERM\n" +
             "while true; do sleep 0.05; done\n");
-        var runner = make_runner (200, 10000, 5000);
+        var runner = make_runner (200, 100, 5000);
         var probe = new RunnerProbe (runner);
         var outs = new Gee.ArrayList<string> ();
         outs.add ("DP-1");
@@ -708,31 +758,6 @@ public static void add_backend_runner_tests () {
         remove_tree (root);
     });
 
-    Test.add_func ("/runner/oneshot-timeout", () => {
-        string root = make_temp_dir ();
-        string pid_file = Path.build_filename (root, "oneshot.pid");
-        string script = make_script (root, "wp-oneshot-hang",
-            "#!/bin/sh\necho $$ > '" + pid_file + "'\ntrap 'exit 0' TERM\n" +
-            "while true; do sleep 0.05; done\n");
-        var runner = make_runner (3000, 200, 5000);
-        var probe = new RunnerProbe (runner);
-        var outs = new Gee.ArrayList<string> ();
-        outs.add ("DP-1");
-
-        var backend = new Backend ();
-        backend.id = "target";
-        backend.name = "Target";
-        backend.command = "\"%s\"".printf (script);
-        backend.mode = BackendMode.ONESHOT;
-        probe.apply_and_wait ("/w/a.png", backend, "all", outs);
-        assert (probe.failed_count == 1);
-        assert (probe.last_failed != null && probe.last_failed.contains ("超时"));
-        int pid = int.parse (read_text (pid_file).strip ());
-        assert (pid > 0);
-        wait_until_gone (pid);
-        remove_tree (root);
-    });
-
     Test.add_func ("/runner/stop-preempts-hung-apply", () => {
         string root = make_temp_dir ();
         string log = Path.build_filename (root, "log");
@@ -740,7 +765,7 @@ public static void add_backend_runner_tests () {
         string script = make_script (root, "wp-apply-hang",
             "#!/bin/sh\necho $$ > '" + pid_file + "'\ntrap 'exit 0' TERM\n" +
             "while true; do sleep 0.05; done\n");
-        var runner = make_runner ();
+        var runner = make_runner (3000, 5000, 5000, 100);
         var outs = new Gee.ArrayList<string> ();
         outs.add ("DP-1");
 
@@ -823,7 +848,7 @@ public static void add_backend_runner_tests () {
         string script = make_script (root, "wp-stop-hang",
             "#!/bin/sh\necho $$ > '" + pid_file + "'\ntrap 'exit 0' TERM\n" +
             "while true; do sleep 0.05; done\n");
-        var runner = make_runner (3000, 10000, 200);
+        var runner = make_runner (3000, 100, 200);
         var outs = new Gee.ArrayList<string> ();
         outs.add ("DP-1");
 

@@ -44,20 +44,21 @@ public class BackendRunner : Object {
     private int current_cleanup_index = 0;
     private Gee.ArrayList<StopRequest> stop_queue = new Gee.ArrayList<StopRequest> ();
     private Subprocess? active_proc = null;
+    private string? active_stderr_path = null;
     private uint active_timeout_id = 0;
     private int flow_id = 0;
     private int step_id = 0;
     private int cleanup_timeout_ms;
-    private int oneshot_timeout_ms;
+    private int app_observe_ms;
     private int stop_timeout_ms;
     private int daemon_startup_ms;
 
     public BackendRunner (int cleanup_timeout_ms = 3000,
-                          int oneshot_timeout_ms = 10000,
+                          int app_observe_ms = 500,
                           int stop_timeout_ms = 5000,
                           int daemon_startup_ms = 500) {
         this.cleanup_timeout_ms = cleanup_timeout_ms;
-        this.oneshot_timeout_ms = oneshot_timeout_ms;
+        this.app_observe_ms = app_observe_ms;
         this.stop_timeout_ms = stop_timeout_ms;
         this.daemon_startup_ms = daemon_startup_ms;
     }
@@ -348,9 +349,51 @@ public class BackendRunner : Object {
     private void kill_active_process () {
         var proc = active_proc;
         active_proc = null;
+        clear_active_stderr_temp ();
         if (proc != null) {
             terminate_subprocess (proc);
         }
+    }
+
+    private static string? create_stderr_temp () {
+        try {
+            string name;
+            int fd = FileUtils.open_tmp ("wallpaper-picker-XXXXXX", out name);
+            Posix.close (fd);
+            return name;
+        } catch (Error e) {
+            return null;
+        }
+    }
+
+    private static string read_stderr_head (string path) {
+        try {
+            var stream = File.new_for_path (path).read (null);
+            var buffer = new uint8[4096];
+            ssize_t n = stream.read (buffer, null);
+            stream.close (null);
+            if (n <= 0) {
+                return "";
+            }
+            return ((string) buffer).make_valid ((ssize_t) n);
+        } catch (Error e) {
+            return "";
+        }
+    }
+
+    private static void remove_temp_file (string? path) {
+        if (path == null) {
+            return;
+        }
+        try {
+            FileUtils.unlink (path);
+        } catch (Error e) {
+        }
+    }
+
+    private void clear_active_stderr_temp () {
+        remove_temp_file (active_stderr_path);
+        active_stderr_path = null;
     }
 
     private void terminate_subprocess (Subprocess proc) {
@@ -489,6 +532,7 @@ public class BackendRunner : Object {
         step_id++;
         clear_timer ();
         active_proc = null;
+        clear_active_stderr_temp ();
 
         string? error;
         var invocations = plan_invocations (
@@ -726,27 +770,13 @@ public class BackendRunner : Object {
         if (flow != flow_id) {
             return;
         }
-        if (request.backend.mode == BackendMode.PERSISTENT) {
-            bool all_ok = true;
-            foreach (var invocation in invocations) {
-                if (!start_persistent_one (request, invocation, warnings)) {
-                    all_ok = false;
-                    break;
-                }
-            }
-            if (all_ok) {
-                emit_success (request, warnings);
-            }
-            finish_apply ();
-        } else {
-            run_oneshot (flow, request, invocations, 0, warnings);
-        }
+        run_auto (flow, request, invocations, 0, warnings);
     }
 
-    private void run_oneshot (int flow, Request request,
-                              Gee.ArrayList<Invocation> invocations,
-                              int index,
-                              Gee.ArrayList<string> warnings) {
+    private void run_auto (int flow, Request request,
+                           Gee.ArrayList<Invocation> invocations,
+                           int index,
+                           Gee.ArrayList<string> warnings) {
         if (flow != flow_id) {
             return;
         }
@@ -757,12 +787,20 @@ public class BackendRunner : Object {
         }
 
         var invocation = invocations.get (index);
-        var launcher = new SubprocessLauncher (
-            SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_PIPE);
+        string? stderr_path = create_stderr_temp ();
+        var flags = SubprocessFlags.STDOUT_SILENCE;
+        if (stderr_path == null) {
+            flags |= SubprocessFlags.STDERR_SILENCE;
+        }
+        var launcher = new SubprocessLauncher (flags);
+        if (stderr_path != null) {
+            launcher.set_stderr_file_path (stderr_path);
+        }
         Subprocess proc;
         try {
             proc = launcher.spawnv (invocation.argv);
         } catch (Error e) {
+            remove_temp_file (stderr_path);
             emit_failure (request, "无法启动后端 %s：%s".printf (
                 request.backend.name, e.message), warnings);
             finish_apply ();
@@ -770,46 +808,67 @@ public class BackendRunner : Object {
         }
 
         active_proc = proc;
+        active_stderr_path = stderr_path;
         step_id++;
         int step = step_id;
+        bool decided = false;
         uint timer_id = 0;
-        timer_id = Timeout.add (oneshot_timeout_ms, () => {
+        timer_id = Timeout.add (app_observe_ms, () => {
             if (flow != flow_id || step != step_id) {
+                if (active_timeout_id == timer_id) {
+                    active_timeout_id = 0;
+                }
                 return false;
             }
             if (active_timeout_id == timer_id) {
                 active_timeout_id = 0;
             }
+            if (decided) {
+                return false;
+            }
+            decided = true;
             step_id++;
             if (active_proc == proc) {
                 active_proc = null;
             }
-            terminate_subprocess (proc);
-            emit_failure (request,
-                "后端 %s 执行超时：命令未退出；若命令会持续运行，请将运行方式改为“保持运行”或配置守护命令".printf (
-                    request.backend.name), warnings);
-            finish_apply ();
+            remove_temp_file (stderr_path);
+            if (active_stderr_path == stderr_path) {
+                active_stderr_path = null;
+            }
+            // 观察期结束仍在运行：视为常驻壁纸命令成功，退出状态由 wait_async 回收。
+            run_auto (flow, request, invocations, index + 1, warnings);
             return false;
         });
         active_timeout_id = timer_id;
 
-        proc.communicate_utf8_async.begin (null, null, (obj, res) => {
-            string? stdout_buf = null;
-            string? stderr_buf = null;
+        proc.wait_async.begin (null, (obj, res) => {
             try {
-                proc.communicate_utf8_async.end (res, out stdout_buf, out stderr_buf);
+                proc.wait_async.end (res);
             } catch (Error e) {
             }
-            if (flow != flow_id || step != step_id) {
+            if (decided || flow != flow_id || step != step_id) {
+                remove_temp_file (stderr_path);
+                if (active_stderr_path == stderr_path) {
+                    active_stderr_path = null;
+                }
                 return;
             }
+            decided = true;
             if (active_timeout_id == timer_id) {
+                Source.remove (timer_id);
                 active_timeout_id = 0;
             }
             if (active_proc == proc) {
                 active_proc = null;
             }
-
+            string? stderr_buf = null;
+            if (stderr_path != null) {
+                stderr_buf = read_stderr_head (stderr_path);
+            }
+            remove_temp_file (stderr_path);
+            if (active_stderr_path == stderr_path) {
+                active_stderr_path = null;
+            }
             if (!proc.get_successful ()) {
                 emit_failure (request, format_failure (
                     request.backend.name, invocation.output, proc, stderr_buf),
@@ -817,31 +876,8 @@ public class BackendRunner : Object {
                 finish_apply ();
                 return;
             }
-            run_oneshot (flow, request, invocations, index + 1, warnings);
+            run_auto (flow, request, invocations, index + 1, warnings);
         });
-    }
-
-    private bool start_persistent_one (Request request, Invocation invocation,
-                                       Gee.ArrayList<string> warnings) {
-        var launcher = new SubprocessLauncher (
-            SubprocessFlags.STDOUT_SILENCE | SubprocessFlags.STDERR_SILENCE);
-        Subprocess proc;
-        try {
-            proc = launcher.spawnv (invocation.argv);
-        } catch (Error e) {
-            emit_failure (request, "无法启动后端 %s：%s".printf (
-                request.backend.name, e.message), warnings);
-            return false;
-        }
-
-        // 常驻命令由用户自行管理生命周期，这里只负责启动并回收退出状态。
-        proc.wait_async.begin (null, (obj, res) => {
-            try {
-                proc.wait_async.end (res);
-            } catch (Error e) {
-            }
-        });
-        return true;
     }
 
     private void finish_apply () {

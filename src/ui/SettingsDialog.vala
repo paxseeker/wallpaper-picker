@@ -269,13 +269,6 @@ public class SettingsDialog : Adw.PreferencesDialog {
         row.set_subtitle (current.command);
         row.set_subtitle_lines (1);
 
-        var badge = new Gtk.Label (current.mode == BackendMode.PERSISTENT
-            ? "保持运行" : "执行后退出");
-        badge.add_css_class ("caption");
-        badge.add_css_class ("dim-label");
-        badge.set_valign (Gtk.Align.CENTER);
-        row.add_suffix (badge);
-
         if (current.stop_command.strip () != "") {
             var stop_button = new Gtk.Button.from_icon_name (
                 "media-playback-stop-symbolic");
@@ -301,7 +294,6 @@ public class SettingsDialog : Adw.PreferencesDialog {
             editor.saved.connect ((edited) => {
                 current.name = edited.name;
                 current.command = edited.command;
-                current.mode = edited.mode;
                 current.clear_command = edited.clear_command;
                 current.daemon_command = edited.daemon_command;
                 current.stop_command = edited.stop_command;
