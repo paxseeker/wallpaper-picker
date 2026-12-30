@@ -125,6 +125,26 @@ private string read_text (string path) {
     return contents;
 }
 
+private void wait_until_gone (int pid) {
+    for (int i = 0; i < 100; i++) {
+        if (BackendRunner.read_cmdline (pid) == null) {
+            return;
+        }
+        Thread.usleep (20000);
+    }
+    assert (BackendRunner.read_cmdline (pid) == null);
+}
+
+private void wait_for_file (string path) {
+    for (int i = 0; i < 100; i++) {
+        if (read_text (path) != "") {
+            return;
+        }
+        Thread.usleep (20000);
+    }
+    assert (read_text (path) != "");
+}
+
 private int count_substring (string text, string needle) {
     int count = 0;
     int start = 0;
@@ -434,13 +454,16 @@ public static void add_backend_runner_tests () {
         string[] with_arg = {"/nix/store/abc/bin/zpaper", "--config"};
         assert (BackendRunner.daemon_argv_matches (bare, bare));
         assert (BackendRunner.daemon_argv_matches (bare, path));
-        assert (!BackendRunner.daemon_argv_matches (bare, with_arg));
+        assert (BackendRunner.daemon_argv_matches (bare, with_arg));
         assert (!BackendRunner.daemon_argv_matches (with_arg, path));
         string[] abs = {"wallpaper", "daemon", "--background"};
         string[] ext = {"/nix/store/abc/bin/wallpaper", "daemon", "--background"};
         assert (BackendRunner.daemon_argv_matches (abs, ext));
-        string[] other = {"/nix/store/abc/bin/wallpaper", "daemon"};
-        assert (!BackendRunner.daemon_argv_matches (abs, other));
+        string[] foreground = {"/nix/store/abc/bin/wallpaper", "daemon"};
+        assert (BackendRunner.daemon_argv_matches (foreground, ext));
+        assert (!BackendRunner.daemon_argv_matches (abs, foreground));
+        string[] other = {"/nix/store/abc/bin/wallpaper", "set", "/w/a.png"};
+        assert (!BackendRunner.daemon_argv_matches (foreground, other));
         string[] abs_a = {"/bin/zpaper"};
         string[] abs_b = {"/usr/bin/zpaper"};
         assert (!BackendRunner.daemon_argv_matches (abs_a, abs_b));
@@ -620,7 +643,7 @@ public static void add_backend_runner_tests () {
             "'\ntrap 'exit 0' TERM\nwhile true; do sleep 0.05; done\n");
 
         var launcher = new SubprocessLauncher (SubprocessFlags.NONE);
-        string[] ext_argv = {"/bin/sh", script, "--arg"};
+        string[] ext_argv = {"/bin/sh", script, "--arg", "--background"};
         var ext_proc = launcher.spawnv (ext_argv);
         int ext_pid = int.parse (ext_proc.get_identifier ());
         Thread.usleep (150000);
@@ -746,6 +769,187 @@ public static void add_backend_runner_tests () {
         assert (stop_b.success);
         assert (BackendRunner.read_cmdline (b_pid) == null);
         assert (new ProcessStateStore (state_path).load ().is_empty);
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/cleanup-timeout", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string pid_file = Path.build_filename (root, "cleanup.pid");
+        string state_path = Path.build_filename (root, "state.json");
+        string script = make_script (root, "wp-clean-hang",
+            "#!/bin/sh\necho $$ > '" + pid_file + "'\ntrap 'exit 0' TERM\n" +
+            "while true; do sleep 0.05; done\n");
+        var runner = new BackendRunner (state_path, 200, 10000, 5000);
+        var probe = new RunnerProbe (runner);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+
+        var target = new Backend ();
+        target.id = "target";
+        target.name = "Target";
+        target.command = "/bin/sh -c \"echo apply >> " + log + "\" {path}";
+        target.mode = BackendMode.ONESHOT;
+
+        var hanging = new Backend ();
+        hanging.id = "hanging";
+        hanging.name = "Hanging";
+        hanging.command = "/bin/sh -c \"exit 0\"";
+        hanging.clear_command = "\"%s\"".printf (script);
+
+        var cleanup = new Gee.ArrayList<Backend> ();
+        cleanup.add (hanging);
+        probe.apply_and_wait ("/w/a.png", target, "all", outs, cleanup);
+        assert (probe.last_applied == "Target" && probe.last_failed == null);
+        assert (probe.warnings.size == 1);
+        assert (probe.warnings.get (0).contains ("超时"));
+        assert (read_text (log).contains ("apply"));
+        int pid = int.parse (read_text (pid_file).strip ());
+        assert (pid > 0);
+        wait_until_gone (pid);
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/oneshot-timeout", () => {
+        string root = make_temp_dir ();
+        string pid_file = Path.build_filename (root, "oneshot.pid");
+        string state_path = Path.build_filename (root, "state.json");
+        string script = make_script (root, "wp-oneshot-hang",
+            "#!/bin/sh\necho $$ > '" + pid_file + "'\ntrap 'exit 0' TERM\n" +
+            "while true; do sleep 0.05; done\n");
+        var runner = new BackendRunner (state_path, 3000, 200, 5000);
+        var probe = new RunnerProbe (runner);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+
+        var backend = new Backend ();
+        backend.id = "target";
+        backend.name = "Target";
+        backend.command = "\"%s\"".printf (script);
+        backend.mode = BackendMode.ONESHOT;
+        probe.apply_and_wait ("/w/a.png", backend, "all", outs);
+        assert (probe.failed_count == 1);
+        assert (probe.last_failed != null && probe.last_failed.contains ("超时"));
+        int pid = int.parse (read_text (pid_file).strip ());
+        assert (pid > 0);
+        wait_until_gone (pid);
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/stop-preempts-hung-apply", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string pid_file = Path.build_filename (root, "apply.pid");
+        string state_path = Path.build_filename (root, "state.json");
+        string script = make_script (root, "wp-apply-hang",
+            "#!/bin/sh\necho $$ > '" + pid_file + "'\ntrap 'exit 0' TERM\n" +
+            "while true; do sleep 0.05; done\n");
+        var runner = new BackendRunner (state_path);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+
+        var hung = new Backend ();
+        hung.id = "hung";
+        hung.name = "Hung";
+        hung.command = "\"%s\"".printf (script);
+        hung.mode = BackendMode.ONESHOT;
+
+        var quick = new Backend ();
+        quick.id = "quick";
+        quick.name = "Quick";
+        quick.command = "/bin/sh -c \"echo quick >> " + log + "\" {path}";
+        quick.mode = BackendMode.ONESHOT;
+
+        runner.apply ("/w/a.png", hung, "all", outs);
+        wait_for_file (pid_file);
+        int pid = int.parse (read_text (pid_file).strip ());
+        assert (pid > 0);
+        runner.apply ("/w/b.png", quick, "all", outs);
+
+        var stop_probe = new StopProbe (runner, "other");
+        stop_probe.stop_and_wait (runner, "other", "");
+        assert (stop_probe.success);
+        wait_until_gone (pid);
+        assert (!read_text (log).contains ("quick"));
+
+        var probe = new RunnerProbe (runner);
+        probe.apply_and_wait ("/w/c.png", quick, "all", outs);
+        assert (probe.last_applied == "Quick" && probe.last_failed == null);
+        assert (read_text (log).contains ("quick"));
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/stop-preempts-hung-cleanup", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string pid_file = Path.build_filename (root, "cleanup.pid");
+        string state_path = Path.build_filename (root, "state.json");
+        string script = make_script (root, "wp-clean-stop-hang",
+            "#!/bin/sh\necho $$ > '" + pid_file + "'\ntrap 'exit 0' TERM\n" +
+            "while true; do sleep 0.05; done\n");
+        var runner = new BackendRunner (state_path);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+
+        var target = new Backend ();
+        target.id = "target";
+        target.name = "Target";
+        target.command = "/bin/sh -c \"echo apply >> " + log + "\" {path}";
+        target.mode = BackendMode.ONESHOT;
+
+        var hanging = new Backend ();
+        hanging.id = "hanging";
+        hanging.name = "Hanging";
+        hanging.command = "/bin/sh -c \"exit 0\"";
+        hanging.clear_command = "\"%s\"".printf (script);
+
+        var cleanup = new Gee.ArrayList<Backend> ();
+        cleanup.add (hanging);
+        runner.apply ("/w/a.png", target, "all", outs, cleanup);
+        wait_for_file (pid_file);
+        int pid = int.parse (read_text (pid_file).strip ());
+        assert (pid > 0);
+
+        var stop_probe = new StopProbe (runner, "other");
+        stop_probe.stop_and_wait (runner, "other", "");
+        assert (stop_probe.success);
+        wait_until_gone (pid);
+        assert (!read_text (log).contains ("apply"));
+
+        var probe = new RunnerProbe (runner);
+        probe.apply_and_wait ("/w/b.png", target, "all", outs);
+        assert (probe.last_applied == "Target" && probe.last_failed == null);
+        remove_tree (root);
+    });
+
+    Test.add_func ("/runner/stop-command-timeout", () => {
+        string root = make_temp_dir ();
+        string log = Path.build_filename (root, "log");
+        string pid_file = Path.build_filename (root, "stop.pid");
+        string state_path = Path.build_filename (root, "state.json");
+        string script = make_script (root, "wp-stop-hang",
+            "#!/bin/sh\necho $$ > '" + pid_file + "'\ntrap 'exit 0' TERM\n" +
+            "while true; do sleep 0.05; done\n");
+        var runner = new BackendRunner (state_path, 3000, 10000, 200);
+        var outs = new Gee.ArrayList<string> ();
+        outs.add ("DP-1");
+
+        var stop_probe = new StopProbe (runner, "a");
+        stop_probe.stop_and_wait (runner, "a", "\"%s\"".printf (script));
+        assert (!stop_probe.success);
+        assert (stop_probe.message.contains ("超时"));
+        int pid = int.parse (read_text (pid_file).strip ());
+        assert (pid > 0);
+        wait_until_gone (pid);
+
+        var quick = new Backend ();
+        quick.id = "quick";
+        quick.name = "Quick";
+        quick.command = "/bin/sh -c \"echo quick >> " + log + "\" {path}";
+        quick.mode = BackendMode.ONESHOT;
+        var probe = new RunnerProbe (runner);
+        probe.apply_and_wait ("/w/c.png", quick, "all", outs);
+        assert (probe.last_applied == "Quick");
         remove_tree (root);
     });
 }
