@@ -77,7 +77,10 @@ public class BackendEditorDialog : Adw.Dialog {
         var lifecycle_group = new Adw.PreferencesGroup ();
         lifecycle_group.set_title ("生命周期命令（可选）");
         lifecycle_group.set_description (
-            "清理命令模板在切换到其他后端前执行，只支持 {output}；守护命令和停止命令不支持占位符，留空则不执行。命令按参数解析，不经过 shell。");
+            "清理命令模板：切换壁纸时对其他后端在当前显示器执行，只支持 {output}。\n" +
+            "守护命令：填写后应用前检查该进程是否运行，不存在则先启动；留空表示主命令会自行启动后台服务。可直接填程序名或后台启动命令，例如 zpaper、wallpaper daemon --background。\n" +
+            "停止命令：由停止按钮执行，例如 pkill -x wallpaper 或 sh -c 'kill $(cat $XDG_RUNTIME_DIR/zpaper.pid)'。\n" +
+            "命令按参数解析，不经过 shell；守护命令和停止命令不支持占位符。");
 
         clear_row = new Adw.EntryRow ();
         clear_row.set_title ("清理命令模板");

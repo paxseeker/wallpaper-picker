@@ -18,7 +18,6 @@ core_sources = files(
   'src/library/WallpaperItem.vala',
   'src/library/LibraryScanner.vala',
   'src/library/ThumbnailCache.vala',
-  'src/backend/ProcessState.vala',
   'src/backend/BackendRunner.vala',
 )
 cc = meson.get_compiler('c')

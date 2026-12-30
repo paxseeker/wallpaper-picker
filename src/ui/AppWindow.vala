@@ -425,16 +425,14 @@ public class AppWindow : Adw.ApplicationWindow {
         }
         var cleanup_backends = new Gee.ArrayList<Backend> ();
         var seen_ids = new Gee.HashSet<string> ();
-        string[] kinds = {KIND_STATIC, KIND_VIDEO};
-        foreach (var kind in kinds) {
-            var bound = config.get_backend_for_kind (kind);
-            if (bound == null || bound.id == backend.id
-                || bound.clear_command.strip () == ""
-                || seen_ids.contains (bound.id)) {
+        foreach (var candidate in config.backends) {
+            if (candidate.id == backend.id
+                || candidate.clear_command.strip () == ""
+                || seen_ids.contains (candidate.id)) {
                 continue;
             }
-            seen_ids.add (bound.id);
-            cleanup_backends.add (bound);
+            seen_ids.add (candidate.id);
+            cleanup_backends.add (candidate);
         }
         runner.apply (item.path, backend, config.selected_output, outputs,
             cleanup_backends);

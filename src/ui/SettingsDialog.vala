@@ -276,8 +276,7 @@ public class SettingsDialog : Adw.PreferencesDialog {
         badge.set_valign (Gtk.Align.CENTER);
         row.add_suffix (badge);
 
-        if (current.stop_command.strip () != ""
-            || current.daemon_command.strip () != "") {
+        if (current.stop_command.strip () != "") {
             var stop_button = new Gtk.Button.from_icon_name (
                 "media-playback-stop-symbolic");
             stop_button.add_css_class ("flat");
