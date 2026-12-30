@@ -78,6 +78,19 @@ public class ConfigStore : Object {
         builder.set_member_name ("selected_output");
         builder.add_string_value (config.selected_output);
 
+        builder.set_member_name ("theme");
+        switch (config.theme) {
+            case AppTheme.LIGHT:
+                builder.add_string_value ("light");
+                break;
+            case AppTheme.DARK:
+                builder.add_string_value ("dark");
+                break;
+            default:
+                builder.add_string_value ("system");
+                break;
+        }
+
         builder.set_member_name ("backend_bindings");
         builder.begin_object ();
         var binding_kinds = new Gee.ArrayList<string> ();
@@ -159,6 +172,22 @@ public class ConfigStore : Object {
                 return null;
             }
             config.selected_output = value;
+        }
+
+        if (obj.has_member ("theme")) {
+            string theme;
+            if (!read_string (obj, "theme", out theme)) {
+                return null;
+            }
+            if (theme == "system") {
+                config.theme = AppTheme.SYSTEM;
+            } else if (theme == "light") {
+                config.theme = AppTheme.LIGHT;
+            } else if (theme == "dark") {
+                config.theme = AppTheme.DARK;
+            } else {
+                return null;
+            }
         }
 
         if (obj.has_member ("backends")) {

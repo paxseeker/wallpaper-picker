@@ -6,6 +6,7 @@ public class SettingsDialog : Adw.PreferencesDialog {
     private Config config;
     private ConfigStore store;
     private BackendRunner runner;
+    private Adw.PreferencesGroup appearance_group;
     private Adw.PreferencesGroup static_group;
     private Adw.PreferencesGroup video_group;
     private Adw.PreferencesGroup bindings_group;
@@ -36,6 +37,8 @@ public class SettingsDialog : Adw.PreferencesDialog {
 
         var page = new Adw.PreferencesPage ();
 
+        appearance_group = new Adw.PreferencesGroup ();
+        appearance_group.set_title ("外观");
         static_group = new Adw.PreferencesGroup ();
         static_group.set_title ("静态壁纸目录");
         video_group = new Adw.PreferencesGroup ();
@@ -45,16 +48,43 @@ public class SettingsDialog : Adw.PreferencesDialog {
         backend_group = new Adw.PreferencesGroup ();
         backend_group.set_title ("后端");
 
+        page.add (appearance_group);
         page.add (static_group);
         page.add (video_group);
         page.add (bindings_group);
         page.add (backend_group);
         this.add (page);
 
+        rebuild_appearance_group ();
         rebuild_static_group ();
         rebuild_video_group ();
         rebuild_bindings_group ();
         rebuild_backend_group ();
+    }
+
+    private void rebuild_appearance_group () {
+        clear_group (appearance_group);
+        var row = new Adw.ComboRow ();
+        row.set_title ("主题");
+        string[] names = {"跟随系统", "浅色", "深色"};
+        row.set_model (new Gtk.StringList (names));
+        row.set_selected ((uint) config.theme);
+        row.notify["selected"].connect (() => {
+            uint selected = row.get_selected ();
+            AppTheme theme = AppTheme.SYSTEM;
+            if (selected == 1) {
+                theme = AppTheme.LIGHT;
+            } else if (selected == 2) {
+                theme = AppTheme.DARK;
+            }
+            if (theme == config.theme) {
+                return;
+            }
+            config.theme = theme;
+            apply_theme (theme);
+            persist ();
+        });
+        appearance_group.add (row);
     }
 
     private static void collect_rows (Gtk.Widget widget, Gee.ArrayList<Gtk.Widget> rows) {

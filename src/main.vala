@@ -10,6 +10,7 @@ public class App : Adw.Application {
     protected override void activate () {
         var store = new ConfigStore ();
         var config = store.load ();
+        apply_theme (config.theme);
         var window = new AppWindow (this, store, config);
         window.present ();
         if (store.last_load_failed) {

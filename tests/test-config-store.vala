@@ -214,6 +214,44 @@ public static void add_config_store_tests () {
         assert (invalid3 == null);
     });
 
+    Test.add_func ("/config/theme-default", () => {
+        var c = Config.create_default ();
+        assert (c.theme == AppTheme.SYSTEM);
+        string json = ConfigStore.serialize (c);
+        assert (json.contains ("\"theme\""));
+        var parsed = ConfigStore.parse (json);
+        assert (parsed != null && parsed.theme == AppTheme.SYSTEM);
+        string reserialized = ConfigStore.serialize (parsed);
+        assert (reserialized.contains ("\"theme\""));
+        assert (reserialized.contains ("\"system\""));
+    });
+
+    Test.add_func ("/config/theme-roundtrip", () => {
+        string[] themes = {"system", "light", "dark"};
+        AppTheme[] expected = {AppTheme.SYSTEM, AppTheme.LIGHT, AppTheme.DARK};
+        for (int i = 0; i < themes.length; i++) {
+            string json = "{\"static_directories\":[],\"video_directories\":[],\"theme\":\"" + themes[i] + "\"}";
+            var parsed = ConfigStore.parse (json);
+            assert (parsed != null && parsed.theme == expected[i]);
+            string reserialized = ConfigStore.serialize (parsed);
+            assert (reserialized.contains ("\"theme\""));
+            assert (reserialized.contains ("\"" + themes[i] + "\""));
+        }
+    });
+
+    Test.add_func ("/config/theme-legacy-and-invalid", () => {
+        var legacy = ConfigStore.parse (
+            "{\"static_directories\":[],\"video_directories\":[],\"backends\":[{\"id\":\"a\",\"name\":\"A\",\"command\":\"cmd {path}\",\"mode\":\"oneshot\"}]}");
+        assert (legacy != null && legacy.theme == AppTheme.SYSTEM);
+        assert (ConfigStore.serialize (legacy).contains ("\"system\""));
+        assert (ConfigStore.parse (
+            "{\"static_directories\":[],\"video_directories\":[],\"theme\":\"blue\"}") == null);
+        assert (ConfigStore.parse (
+            "{\"static_directories\":[],\"video_directories\":[],\"theme\":1}") == null);
+        assert (ConfigStore.parse (
+            "{\"static_directories\":[],\"video_directories\":[],\"theme\":{}}") == null);
+    });
+
     Test.add_func ("/config/store-missing-save-corrupt", () => {
         string dir = make_temp_dir ();
         string path = Path.build_filename (dir, "sub", "config.json");

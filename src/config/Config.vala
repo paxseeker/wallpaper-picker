@@ -5,6 +5,12 @@ public enum BackendMode {
     PERSISTENT
 }
 
+public enum AppTheme {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
 public class Backend : Object {
     public string id = "";
     public string name = "";
@@ -35,6 +41,7 @@ public class Config : Object {
     public Gee.ArrayList<string> static_directories = new Gee.ArrayList<string> ();
     public Gee.ArrayList<string> video_directories = new Gee.ArrayList<string> ();
     public string selected_output = "all";
+    public AppTheme theme = AppTheme.SYSTEM;
     public Gee.HashMap<string, string> backend_bindings = new Gee.HashMap<string, string> ();
     public Gee.ArrayList<Backend> backends = new Gee.ArrayList<Backend> ();
 
