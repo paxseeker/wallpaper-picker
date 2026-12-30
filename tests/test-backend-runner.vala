@@ -441,6 +441,9 @@ public static void add_backend_runner_tests () {
         assert (BackendRunner.daemon_argv_matches (abs, ext));
         string[] other = {"/nix/store/abc/bin/wallpaper", "daemon"};
         assert (!BackendRunner.daemon_argv_matches (abs, other));
+        string[] abs_a = {"/bin/zpaper"};
+        string[] abs_b = {"/usr/bin/zpaper"};
+        assert (!BackendRunner.daemon_argv_matches (abs_a, abs_b));
     });
 
     Test.add_func ("/runner/plan-clear-invocations", () => {
@@ -467,6 +470,10 @@ public static void add_backend_runner_tests () {
 
         inv = BackendRunner.plan_clear_invocations (
             "sh -c \"unterminated", "all", outs, out err);
+        assert (inv == null && err != null);
+
+        inv = BackendRunner.plan_clear_invocations (
+            "wallpaper clear {path}", "all", outs, out err);
         assert (inv == null && err != null);
     });
 

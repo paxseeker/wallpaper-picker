@@ -102,6 +102,9 @@ public class BackendRunner : Object {
         if (command.strip () == "") {
             return result;
         }
+        if (!CommandTemplate.validate_clear (command, out error)) {
+            return null;
+        }
         var argv = CommandTemplate.parse_argv (command);
         if (argv == null || argv.length == 0) {
             error = "清理命令无效";
@@ -175,6 +178,13 @@ public class BackendRunner : Object {
         }
         if (recorded[0] == actual[0]) {
             return true;
+        }
+        if (recorded[0].has_prefix ("/") && actual[0].has_prefix ("/")) {
+            string? resolved_recorded = Posix.realpath (recorded[0]);
+            string r = resolved_recorded ?? recorded[0];
+            string? resolved_actual = Posix.realpath (actual[0]);
+            string a = resolved_actual ?? actual[0];
+            return r == a;
         }
         return Path.get_basename (recorded[0]) == Path.get_basename (actual[0]);
     }
@@ -302,6 +312,12 @@ public class BackendRunner : Object {
     private void run_stop_command (string backend_id, string stop_command) {
         if (stop_command.strip () == "") {
             stop_tracked_for_backend (backend_id, true, "");
+            return;
+        }
+        string? error;
+        if (!CommandTemplate.validate_no_placeholders (stop_command, out error)) {
+            stop_tracked_for_backend (
+                backend_id, false, "停止命令无效：" + (error ?? "无法解析"));
             return;
         }
         var argv = CommandTemplate.parse_argv (stop_command);
@@ -464,12 +480,15 @@ public class BackendRunner : Object {
             run_cleanups ();
             return;
         }
-        var argv = CommandTemplate.parse_argv (command);
-        if (argv == null || argv.length == 0) {
-            warnings.add ("守护命令无效：" + request.backend.name);
+        string? daemon_error;
+        if (!CommandTemplate.validate_no_placeholders (command, out daemon_error)
+            || CommandTemplate.parse_argv (command) == null) {
+            warnings.add ("守护命令无效：%s（%s）".printf (
+                request.backend.name, daemon_error ?? "无法解析"));
             run_cleanups ();
             return;
         }
+        string[] argv = CommandTemplate.parse_argv (command);
 
         foreach (var tracked_process in tracked) {
             if (tracked_process.role != TrackedRole.DAEMON
@@ -642,8 +661,8 @@ public class BackendRunner : Object {
 
     private void emit_failure (Request request, string message,
                                Gee.ArrayList<string> warnings) {
-        emit_warnings (warnings);
         failed (request.path, message);
+        emit_warnings (warnings);
     }
 
     private void merge_state () {
